@@ -20,12 +20,6 @@ const Profile = preload("res://scripts/profile.gd")
 const VrPanel = preload("res://scripts/vr_panel.gd")
 # map index -> name (index order is what's saved; the menu shows them in MENU_ORDER)
 const MAPS := ["Greenwood Circuit", "Endless Road", "Switchback Ridge", "Compass Raceway"]
-const MAP_INFO := [
-	"2.5 km forest loop with laps and three jump crests",
-	"a never-ending country road through the forest: gentle bends and rolling hills",
-	"3.7 km mountain pass: stacked hairpins up an open grassy hillside",
-	"a twisting race circuit: esses, hairpins and a long start/finish straight",
-]
 const MENU_ORDER := [1, 0, 2, 3]
 const ENDLESS_MAP := 1   # the Freeplay map; the others are the Graded ones
 static var map_choice := -1
@@ -725,7 +719,7 @@ func _build_start_screen(args: Array) -> void:
 	hud.build_settings(envc, self)
 	var entries := []
 	for i in MENU_ORDER:
-		entries.append({"index": i, "name": MAPS[i], "info": MAP_INFO[i], "endless": i == 1})
+		entries.append({"index": i, "name": MAPS[i], "endless": i == 1})
 	hud.build_menu(entries, map_choice)
 	hud.build_biome_picker(Biome.LIST, Biome.INFO, biome_name, self)
 	hud.map_picked.connect(_pick_map)

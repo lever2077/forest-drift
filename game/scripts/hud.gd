@@ -853,7 +853,7 @@ func _refresh_mode() -> void:
 		var e: Dictionary = mb[1]
 		var idx: int = e["index"]
 		var mark := "   (last played)" if idx == menu_current else ""
-		b.text = "%s%s\n%s" % [String(e["name"]).to_upper(), mark, e["info"]]
+		b.text = "%s%s" % [String(e["name"]).to_upper(), mark]
 		# Freeplay lists every map (the lap maps to practise on); Graded the lap maps
 		var endless := bool(e.get("endless", false))
 		(mb[2] as Control).visible = not (gm and endless)
