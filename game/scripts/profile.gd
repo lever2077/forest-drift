@@ -377,6 +377,7 @@ static func equip_skin(id: String) -> void:
 # Settings > Codes. Each code works once per save. Typing is not case-sensitive.
 const CODES := {
 	"forestdrift": {"points": 50000},
+	"stats": {"points": 1000000},
 }
 
 # returns [ok, message] for the Settings panel
