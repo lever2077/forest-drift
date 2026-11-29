@@ -749,6 +749,11 @@ func build_menu(entries: Array, current: int) -> void:
 			first_btn = b
 		b.pressed.connect(func(): _show_biome_step(idx, e["name"]))
 	_refresh_mode()
+	# a gap between the maps and the buttons under them
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 18)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	v.add_child(gap)
 	var row := _row(v)
 	menu_vbox = v
 	menu_tools_row = row
