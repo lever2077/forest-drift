@@ -1116,6 +1116,33 @@ func _empty_note(list: VBoxContainer, text: String) -> void:
 	l.add_theme_color_override("font_color", Color(0.75, 0.78, 0.75))
 	list.add_child(l)
 
+# a car's stats as three rows of 10 segments: Power, Grip, Top speed
+func _stat_bars(stats: Array) -> VBoxContainer:
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 3)
+	v.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for i in Profile.STAT_NAMES.size():
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 2)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		v.add_child(row)
+		var nl := Label.new()
+		nl.text = Profile.STAT_NAMES[i]
+		nl.custom_minimum_size = Vector2(84, 0)
+		nl.add_theme_font_size_override("font_size", 13)
+		nl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.75))
+		row.add_child(nl)
+		var val := int(stats[i]) if i < stats.size() else 5
+		for s in 10:
+			var seg := ColorRect.new()
+			seg.custom_minimum_size = Vector2(9, 10)
+			seg.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			seg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			seg.color = Color(1.0, 0.6, 0.2) if s < val else Color(1, 1, 1, 0.12)
+			row.add_child(seg)
+	return v
+
 func _item_row(list: VBoxContainer, it: Dictionary, right: String) -> HBoxContainer:
 	var r := HBoxContainer.new()
 	r.add_theme_constant_override("separation", 14)
@@ -1260,6 +1287,9 @@ func _fill_shop_panel(p: PanelContainer) -> void:
 				if tier >= 0:
 					nm = "%s   (%s tier)" % [nm, Profile.POLY_TIER_NAMES[tier]]
 				var r := _item_row(list, {"name": nm, "info": cd["info"]}, "x%d" % Profile.item_count(id) if tier >= 0 else "")
+				var bars := _stat_bars(Profile.car_stats(id))
+				r.add_child(bars)
+				r.move_child(bars, 1)   # (after the name, before the count)
 				if tier >= 0:
 					(r.get_child(0) as Label).add_theme_color_override("font_color", (Profile.RARITY_COLORS[tier] as Color).lightened(0.15))
 					r.add_child(_car_icon(id, Vector2(80, 36)))

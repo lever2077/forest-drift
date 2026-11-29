@@ -147,19 +147,21 @@ static func _roll(tiers: Array) -> String:
 # ---------------------------------------------------------------- cars
 # Every car you can drive (Inventory > Cars). "model" picks the visual model:
 # "" = the built-in 350Z, otherwise the downloaded body kit + rims in
-# res://models/cars/. All cars use the same driving physics.
+# res://models/cars/. "stats" = [power, grip, top speed], each 1-10 (5 = the
+# stock 350Z): car.gd turns them into engine, tyre and drag changes, and
+# Inventory > Cars shows them as bars. Higher Poly Cache tiers are better.
 const STOCK_CAR := "car_350z"
 const CARS := {
-	"car_350z": {"name": "350Z Nismo (original)", "info": "the built-in car, full damage model", "model": ""},
-	"car_cc96_2": {"name": "CC96 Sport", "info": "IceMaan CC96 with a wing: soft body, doors, bonnet, bumpers, wing, lights and glass all break", "model": "cc96", "body": 2, "rims": 2, "spoiler": true},
+	"car_350z": {"name": "350Z Nismo (original)", "info": "the built-in car, full damage model", "model": "", "stats": [5, 5, 5]},
+	"car_cc96_2": {"name": "CC96 Sport", "info": "IceMaan CC96 with a wing: soft body, doors, bonnet, bumpers, wing, lights and glass all break", "model": "cc96", "body": 2, "rims": 2, "spoiler": true, "stats": [5, 5, 5]},
 	# Poly Cache cars (car_model_proc.gd): you own them once the cache gives you one
-	"car_kestrel": {"name": "Kestrel", "info": "boxy hot hatch with a roof spoiler", "model": "proc", "proc": "kestrel", "cache": "poly"},
-	"car_pique": {"name": "Pique", "info": "squared-off coupe with a ducktail", "model": "proc", "proc": "pique", "cache": "poly"},
-	"car_stiletto": {"name": "Stiletto", "info": "curvy little mid-engine classic with covered lamps", "model": "proc", "proc": "stiletto", "cache": "poly"},
-	"car_razorback": {"name": "Razorback", "info": "long-tailed racing coupe", "model": "proc", "proc": "razorback", "cache": "poly"},
-	"car_bane": {"name": "Bane", "info": "classic muscle coupe with a chrome grille", "model": "proc", "proc": "bane", "cache": "poly"},
-	"car_fenrir": {"name": "Fenrir", "info": "low endurance racer with tall wheel humps", "model": "proc", "proc": "fenrir", "cache": "poly"},
-	"car_mark1": {"name": "Boxius", "info": "boxy off-roader with a spare wheel", "model": "proc", "proc": "mark1", "cache": "poly"},
+	"car_kestrel": {"name": "Kestrel", "info": "boxy hot hatch with a roof spoiler", "model": "proc", "proc": "kestrel", "cache": "poly", "stats": [6, 7, 5]},
+	"car_pique": {"name": "Pique", "info": "squared-off coupe with a ducktail", "model": "proc", "proc": "pique", "cache": "poly", "stats": [9, 9, 10]},
+	"car_stiletto": {"name": "Stiletto", "info": "curvy little mid-engine classic with covered lamps", "model": "proc", "proc": "stiletto", "cache": "poly", "stats": [6, 6, 7]},
+	"car_razorback": {"name": "Razorback", "info": "long-tailed racing coupe", "model": "proc", "proc": "razorback", "cache": "poly", "stats": [8, 7, 9]},
+	"car_bane": {"name": "Bane", "info": "classic muscle coupe with a chrome grille", "model": "proc", "proc": "bane", "cache": "poly", "stats": [10, 8, 9]},
+	"car_fenrir": {"name": "Fenrir", "info": "low endurance racer with tall wheel humps", "model": "proc", "proc": "fenrir", "cache": "poly", "stats": [8, 8, 8]},
+	"car_mark1": {"name": "Boxius", "info": "boxy off-roader with a spare wheel", "model": "proc", "proc": "mark1", "cache": "poly", "stats": [5, 6, 4]},
 }
 static var equipped_car := STOCK_CAR
 
@@ -401,3 +403,14 @@ static func redeem_code(text: String) -> Array:
 	if not items.is_empty():
 		got.append("%d cars (Inventory > Cars)" % items.size())
 	return [true, "Code redeemed: %s!" % ", ".join(got)]
+
+# ---------------------------------------------------------------- car stats
+const STAT_NAMES := ["Power", "Grip", "Top speed"]
+
+# a car's [power, grip, top speed] ratings (1-10)
+static func car_stats(id: String) -> Array:
+	return (CARS.get(id, {}) as Dictionary).get("stats", [5, 5, 5])
+
+# a 1-10 rating as a multiplier on the stock car: 5 = x1.0, 1 = x0.90, 10 = x1.12
+static func stat_mult(r: float) -> float:
+	return 0.88 + 0.024 * r

@@ -5,6 +5,7 @@ extends Node3D
 const CarModel = preload("res://scripts/car_model.gd")
 const CarModelExt = preload("res://scripts/car_model_ext.gd")
 const CarModelProc = preload("res://scripts/car_model_proc.gd")
+const Profile = preload("res://scripts/profile.gd")
 var car_def := {}   # which car (profile.gd CARS entry); set before setup()
 const CrashAudio = preload("res://scripts/crash_audio.gd")
 const SmokeFx = preload("res://scripts/smoke_fx.gd")
@@ -34,6 +35,9 @@ var hb_k := 0.42
 var stab_k := 1.0
 var stab_start := 0.6
 var long_k := 1.0          # forward grip multiplier
+# this car's own feel (profile.gd CARS "stats", set in setup())
+var tune_power := 1.0      # engine torque multiplier
+var tune_grip := 1.0       # tyre grip multiplier
 const WHEEL_R := 0.33
 const GEARS := [0.0, 3.79, 2.32, 1.62, 1.27, 1.0, 0.79]
 const REV_RATIO := 3.38
@@ -316,6 +320,11 @@ var skid_last := [Vector3.INF, Vector3.INF]
 func setup(p_track, p_forest, fx_parent: Node3D) -> void:
 	track = p_track
 	forest = p_forest
+	# the car's stats: power scales the engine, grip the tyres, top speed the drag
+	var st: Array = car_def.get("stats", [5, 5, 5])
+	tune_power = Profile.stat_mult(float(st[0]))
+	tune_grip = Profile.stat_mult(float(st[1]))
+	drag_k = 0.42 / pow(Profile.stat_mult(float(st[2])), 2.0)
 	model = CarModelProc.create(car_def)   # 350Z, downloaded body kit, or a Poly Cache car
 	add_child(model)
 	model.build()
@@ -1162,8 +1171,8 @@ func _step(dt: float) -> void:
 	# ---- surface
 	var fpos := pos + fwd * A
 	var rpos := pos - fwd * B
-	var m_road: float = mu_road
-	var m_off: float = mu_grass
+	var m_road: float = mu_road * tune_grip
+	var m_off: float = mu_grass * tune_grip
 	var mu_f: float = (m_road if track.road_dist(fpos.x, fpos.z) < track.HALF_W + 0.6 else m_off) * front_k
 	var mu_r: float = m_road if track.road_dist(rpos.x, rpos.z) < track.HALF_W + 0.6 else m_off
 	mu_f *= grip_dmg_f    # bent wheels / suspension grip less
@@ -1195,7 +1204,7 @@ func _step(dt: float) -> void:
 		rpm = max(rpm, lerpf(IDLE, 3500.0, thr))   # clutch slip launch
 	var drive := 0.0
 	if thr > 0.0 and shift_timer <= 0.0:
-		drive = torque_at(rpm) * ratio * 0.85 / WHEEL_R * thr * power_k
+		drive = torque_at(rpm) * ratio * 0.85 / WHEEL_R * thr * power_k * tune_power
 		if rpm >= REDLINE:
 			drive *= 0.1
 		if gear == -1:
