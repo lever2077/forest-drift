@@ -147,8 +147,8 @@ static func _roll(tiers: Array) -> String:
 # ---------------------------------------------------------------- cars
 # Every car you can drive (Inventory > Cars). "model" picks the visual model:
 # "" = the built-in 350Z, otherwise the downloaded body kit + rims in
-# res://models/cars/. "stats" = [power, grip, top speed], each 1-10 (5 = the
-# stock 350Z): car.gd turns them into engine, tyre and drag changes, and
+# res://models/cars/. "stats" = [power, grip, acceleration], each 1-10 (5 = the
+# stock 350Z): car.gd turns them into engine and tyre changes, and
 # Inventory > Cars shows them as bars. Higher Poly Cache tiers are better.
 const STOCK_CAR := "car_350z"
 const CARS := {
@@ -405,9 +405,9 @@ static func redeem_code(text: String) -> Array:
 	return [true, "Code redeemed: %s!" % ", ".join(got)]
 
 # ---------------------------------------------------------------- car stats
-const STAT_NAMES := ["Power", "Grip", "Top speed"]
+const STAT_NAMES := ["Power", "Grip", "Acceleration"]
 
-# a car's [power, grip, top speed] ratings (1-10)
+# a car's [power, grip, acceleration] ratings (1-10)
 static func car_stats(id: String) -> Array:
 	return (CARS.get(id, {}) as Dictionary).get("stats", [5, 5, 5])
 

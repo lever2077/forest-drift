@@ -32,8 +32,9 @@ The **Poly Cache** (Cars tab, 10,000 points) gives one of 7 original cars, by ti
 | D | 60% | Boxius (boxy off-roader) |
 
 A car you win shows up in Inventory > Cars (with its tier colour) and can be driven from there; duplicates
-stack. Each car has three stats, shown as bars in Inventory > Cars: **Power** (engine), **Grip** (tyres) and **Top
-speed** (less drag), each 1-10 where 5 is the stock 350Z (about ±10% either way). Higher tiers are better: Boxius
+stack. Each car has three stats, shown as bars in Inventory > Cars: **Power** (engine pull in every gear, so top
+speed too), **Grip** (tyres) and **Acceleration** (extra pull in 1st to 3rd gear),
+each 1-10 where 5 is the stock 350Z (about ±10% either way). Higher tiers are better: Boxius
 (D) 5/6/4, Kestrel 6/7/5 and Stiletto 6/6/7 (B), Razorback 8/7/9 and Fenrir 8/8/8 (A), Bane 10/8/9 and Pique 9/9/10
 (S). Graded times depend on the car you drive. Every car takes any skin, and dents and breaks the same way.
 The odds are `POLY_TIERS` in `profile.gd`; the designs are `SPECS` in `car_model_proc.gd`. Dev aids:
@@ -325,7 +326,7 @@ or a lever gives a light tap. Tune it in `_vr_haptics_tick` in `main.gd`.
 **Cars:** Inventory > Cars picks what you drive: the original procedural 350Z, or the CC96 by IceMaan
 (CC0, `game/models/cars/cc96/`, FBX loaded at runtime) as the CC96 Sport (body kit 2, rims 2, wing). `car_model_ext.gd` builds a downloaded car and
 gives it the same wheels, steering wheel, VR hands, lights, brake lights, skins, dents and dash readout as
-the 350Z; all cars share the same physics, scaled by their `"stats"` (power, grip, top speed). The Poly Cache cars are built in code by `car_model_proc.gd`; all seven are hand-shaped further in their own `car_model_<id>.gd`. To add another car, add an entry to `CARS` in `profile.gd`.
+the 350Z; all cars share the same physics, scaled by their `"stats"` (power, grip, acceleration). The Poly Cache cars are built in code by `car_model_proc.gd`; all seven are hand-shaped further in their own `car_model_<id>.gd`. To add another car, add an entry to `CARS` in `profile.gd`.
 The VR hands are the CC0 glove model and animations from Godot XR Tools (`game/models/hands/`).
 
 **Mirrors:** both door mirrors and the rear-view mirror really work: each one renders what's behind

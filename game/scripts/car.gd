@@ -38,6 +38,7 @@ var long_k := 1.0          # forward grip multiplier
 # this car's own feel (profile.gd CARS "stats", set in setup())
 var tune_power := 1.0      # engine torque multiplier
 var tune_grip := 1.0       # tyre grip multiplier
+var tune_accel := 1.0      # extra drive in 1st-3rd gear
 const WHEEL_R := 0.33
 const GEARS := [0.0, 3.79, 2.32, 1.62, 1.27, 1.0, 0.79]
 const REV_RATIO := 3.38
@@ -320,11 +321,12 @@ var skid_last := [Vector3.INF, Vector3.INF]
 func setup(p_track, p_forest, fx_parent: Node3D) -> void:
 	track = p_track
 	forest = p_forest
-	# the car's stats: power scales the engine, grip the tyres, top speed the drag
+	# the car's stats: power scales the engine in every gear (so top speed too),
+	# grip the tyres, acceleration the extra pull in the low gears (1st-3rd)
 	var st: Array = car_def.get("stats", [5, 5, 5])
 	tune_power = Profile.stat_mult(float(st[0]))
 	tune_grip = Profile.stat_mult(float(st[1]))
-	drag_k = 0.42 / pow(Profile.stat_mult(float(st[2])), 2.0)
+	tune_accel = Profile.stat_mult(float(st[2]))
 	model = CarModelProc.create(car_def)   # 350Z, downloaded body kit, or a Poly Cache car
 	add_child(model)
 	model.build()
@@ -1205,6 +1207,8 @@ func _step(dt: float) -> void:
 	var drive := 0.0
 	if thr > 0.0 and shift_timer <= 0.0:
 		drive = torque_at(rpm) * ratio * 0.85 / WHEEL_R * thr * power_k * tune_power
+		if gear >= 1 and gear <= 3:
+			drive *= tune_accel
 		if rpm >= REDLINE:
 			drive *= 0.1
 		if gear == -1:

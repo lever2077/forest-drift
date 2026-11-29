@@ -1116,7 +1116,7 @@ func _empty_note(list: VBoxContainer, text: String) -> void:
 	l.add_theme_color_override("font_color", Color(0.75, 0.78, 0.75))
 	list.add_child(l)
 
-# a car's stats as three rows of 10 segments: Power, Grip, Top speed
+# a car's stats as three rows of 10 segments: Power, Grip, Acceleration
 func _stat_bars(stats: Array) -> VBoxContainer:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 3)
@@ -1129,7 +1129,7 @@ func _stat_bars(stats: Array) -> VBoxContainer:
 		v.add_child(row)
 		var nl := Label.new()
 		nl.text = Profile.STAT_NAMES[i]
-		nl.custom_minimum_size = Vector2(84, 0)
+		nl.custom_minimum_size = Vector2(100, 0)
 		nl.add_theme_font_size_override("font_size", 13)
 		nl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.75))
 		row.add_child(nl)
