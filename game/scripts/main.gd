@@ -15,22 +15,19 @@ const CarDamage = preload("res://scripts/car_damage.gd")
 const Mountains = preload("res://scripts/mountains.gd")
 const HillTrack = preload("res://scripts/hill_track.gd")
 const CircuitTrack = preload("res://scripts/circuit_track.gd")
-const JumpTrack = preload("res://scripts/jump_track.gd")
-const SpeedTrack = preload("res://scripts/speed_track.gd")
 const Grass = preload("res://scripts/grass.gd")
 const Profile = preload("res://scripts/profile.gd")
 const VrPanel = preload("res://scripts/vr_panel.gd")
 # map index -> name (index order is what's saved; the menu shows them in MENU_ORDER)
-const MAPS := ["Greenwood Circuit", "Endless Road", "Switchback Ridge", "Compass Raceway", "Airtime Park", "Canyon Speedway"]
+const MAPS := ["Greenwood Circuit", "Endless Road", "Switchback Ridge", "Compass Raceway"]
 const MAP_INFO := [
 	"2.5 km forest loop with laps and three jump crests",
 	"a never-ending country road through the forest: gentle bends and rolling hills",
 	"3.7 km mountain pass: stacked hairpins up an open grassy hillside",
 	"a twisting race circuit: esses, hairpins and a long start/finish straight",
-	"a jump park: eight big kickers with long sloped landings straight ahead, most just after a corner",
-	"a 6.6 km flat-out loop with only wide bends, and a top-speed jump over a ravine half way round",
 ]
-const MENU_ORDER := [1, 0, 2, 3, 4, 5]
+const MENU_ORDER := [1, 0, 2, 3]
+const ENDLESS_MAP := 1   # the Freeplay map; the others are the Graded ones
 static var map_choice := -1
 static var auto_start := false     # set when the menu reloads the world to drive straight away
 static var biome_name := ""         # cosmetic biome picked on the start menu (saved)
@@ -66,6 +63,16 @@ var grass_quality := 2      # 0 off, 1 low, 2 high (Settings panel, saved)
 var biome_fx := 1.0         # Settings > Graphics > Biome effects: 0..1 of the normal amount (saved)
 var biome_fx_node
 var car_damage := false     # body panels dent on impacts (Settings panel, saved)
+var graded := true          # start screen: Graded (S-F grades per lap) or Freeplay (saved)
+const Ghost = preload("res://scripts/ghost.gd")
+var ghost                   # ghost.gd (Graded mode, lap maps only)
+const Race = preload("res://scripts/race.gd")
+var race                    # race.gd (Graded mode: the 3-lap race)
+const Deer = preload("res://scripts/deer.gd")
+var deer                    # deer.gd (Endless Road)
+var test_run := false       # a dev test is running (no going back to the menu by itself)
+const RESULTS_SECONDS := 12.0
+var results_left := -1.0    # race over: seconds until it goes back to the menu
 
 var car_effects := true     # damage can break the engine / wheels / axles (Settings, saved)
 var car_fragility := 0.5    # Settings > Car > Fragility slider, 0..1 (0.5 = normal, saved)
@@ -429,10 +436,6 @@ func _ready() -> void:
 		map_choice = 0
 	if "--hill" in OS.get_cmdline_user_args():
 		map_choice = 2
-	if "--speedway" in OS.get_cmdline_user_args():
-		map_choice = 5
-	if "--jumps" in OS.get_cmdline_user_args():
-		map_choice = 4
 	if "--circuit" in OS.get_cmdline_user_args():
 		map_choice = 3
 	map_choice = clampi(map_choice, 0, MAPS.size() - 1)
@@ -444,7 +447,8 @@ func _ready() -> void:
 	if not biome_name in Biome.LIST:   # e.g. the removed Stadium
 		biome_name = "Forest"
 	var args := OS.get_cmdline_user_args()
-	var test_mode := shot_dir != "" or "--drivetest" in args or "--bottest" in args or "--edgetest" in args or "--vrgrabtest" in args or "--fliptest" in args
+	var test_mode := shot_dir != "" or "--drivetest" in args or "--bottest" in args or "--edgetest" in args or "--vrgrabtest" in args or "--fliptest" in args or "--rewindtest" in args or "--levertest" in args or "--racetest" in args or "--deertest" in args or "--resettest" in args or "--carlineup" in args
+	test_run = test_mode
 	# start screen: a fresh launch (or Esc while driving) shows the blurred forest
 	# and the map list; picking a map rebuilds the scene straight into that map
 	if not test_mode and not auto_start:
@@ -452,7 +456,7 @@ func _ready() -> void:
 		return
 	auto_start = false
 	started = true
-	track = [Track, EndlessTrack, HillTrack, CircuitTrack, JumpTrack, SpeedTrack][map_choice].new()
+	track = [Track, EndlessTrack, HillTrack, CircuitTrack][map_choice].new()
 	track.name = "Track"
 	track.biome = Biome.get_biome(biome_for(map_choice, biome_name))
 	add_child(track)
@@ -496,8 +500,33 @@ func _ready() -> void:
 		if a.begins_with("--car="):
 			car_id = a.substr(6)
 	car.car_def = Profile.CARS.get(car_id, Profile.CARS[Profile.STOCK_CAR])   # Inventory > Cars
+	# Graded (a race) on a lap map picked from the Graded tab; Freeplay is the
+	# Endless Road or a lap map picked from the Freeplay tab to practise on
+	# (dev tests race on the lap maps unless --freeplay)
+	var want_graded := graded if not test_mode else not "--freeplay" in args
+	car.graded = map_choice != ENDLESS_MAP and want_graded
 	add_child(car)
 	car.setup(track, forest, self)
+	# Graded mode on a lap map: a 3-lap race (race.gd) against your best race's ghost (ghost.gd)
+	if car.graded:
+		race = Race.new()
+		race.name = "Race"
+		add_child(race)
+		ghost = Ghost.new()
+		ghost.name = "Ghost"
+		add_child(ghost)
+		ghost.setup(car, race, car_id, map_choice, track.total_len)
+		race.record = not test_mode
+		race.setup(car, ghost, map_choice, track.total_len)
+		race.finished.connect(_on_race_finished)
+		if test_mode and not "--racetest" in args:
+			race._go()   # dev tests drive straight away, no waiting on the line
+	elif track.endless:
+		# Endless Road: deer wander across the road (deer.gd)
+		deer = Deer.new()
+		deer.name = "Deer"
+		add_child(deer)
+		deer.setup(car, track)
 	car.model.position.z = 0.05   # put the CG between the axles
 	car.model.set_paint(Profile.skin_color(Profile.equipped_skin), Profile.skin_neon(Profile.equipped_skin))   # skin from the Inventory
 	_mark_gi_dynamic(car)
@@ -562,6 +591,16 @@ func _ready() -> void:
 		_flip_test()
 	if "--groundbench" in args:
 		_ground_bench()
+	if "--racetest" in args:
+		_race_test()
+	if "--carlineup" in args:
+		_car_lineup()
+	if "--resettest" in args:
+		_reset_test()
+	if "--deertest" in args:
+		_deer_test()
+	if "--rewindtest" in args:
+		_rewind_test()
 	if "--menutest" in args:
 		_menu_test_step()
 
@@ -869,6 +908,32 @@ func _menu_shot(path: String) -> void:
 	await get_tree().create_timer(2.0).timeout
 	if "--biomestep" in OS.get_cmdline_user_args() and hud:   # dev: show step 2
 		hud._show_biome_step(1, MAPS[1])
+	# dev (use with --profile=<test file>): --cachepanel shows Caches > Cars,
+	# --polyroll opens a Poly Cache (pictures the roll as it lands),
+	# --invcars shows Inventory > Cars
+	if hud and "--cachepanel" in OS.get_cmdline_user_args():
+		hud.cache_tab = 0
+		hud._toggle_shop_panel(hud.cache_panel)
+	if hud and "--polyroll" in OS.get_cmdline_user_args():
+		Profile.points = maxi(Profile.points, 10000)
+		var won := Profile.open_cache("poly")
+		print("POLY won %s (%s tier)" % [Profile.item_name(won), Profile.POLY_TIER_NAMES[Profile.skin_tier(won)]])
+		var counts := {}
+		for i in 100000:
+			var id := Profile._roll(Profile.POLY_TIERS)
+			var t: String = Profile.POLY_TIER_NAMES[Profile.skin_tier(id)]
+			counts[t] = int(counts.get(t, 0)) + 1
+		print("POLY odds over 100000 rolls: S %.2f%%  A %.2f%%  B %.2f%%  D %.2f%%" % [counts.get("S", 0) / 1000.0, counts.get("A", 0) / 1000.0, counts.get("B", 0) / 1000.0, counts.get("D", 0) / 1000.0])
+		var roll = hud.CrateRoll.new()
+		hud.add_child(roll)
+		roll.setup("poly", won, "Poly Cache", func(): pass)
+		await get_tree().create_timer(7.5).timeout
+	for a in OS.get_cmdline_user_args():   # dev: --redeem=<code> types a code into Settings > Codes
+		if a.begins_with("--redeem="):
+			print("REDEEM %s: %s" % [a.substr(9), str(Profile.redeem_code(a.substr(9)))])
+	if hud and "--invcars" in OS.get_cmdline_user_args():
+		hud.inv_tab = 1
+		hud._toggle_shop_panel(hud.inventory_panel)
 	await get_tree().create_timer(0.5).timeout
 	await RenderingServer.frame_post_draw
 	get_viewport().get_texture().get_image().save_png(path)
@@ -1106,22 +1171,6 @@ func _bot_test() -> void:
 			lane = float(a.substr(7))
 		elif a.begins_with("--botkmh="):
 			bot_kmh = float(a.substr(9))
-	# Airtime Park: where each jump's landing touched down
-	if track.get("jumps") != null and not track.jumps.is_empty():
-		car.air_landed.connect(func(at, _p):
-			var best := ""
-			for j in track.jumps:
-				var k: int = (car.track_idx - int(j["idx"]) + n) % n
-				var sz: int = j["size"]
-				if k * track.STEP <= track.jump_len(sz) + 60.0:
-					var lip: float = track.lip_dist(sz)
-					var steep_end: float = track.slope_end(sz)
-					best = "  LANDING size %d: %.0f m past the lip (slope runs to %.0f m) after %.2fs at %.0f km/h" % [
-						sz, k * track.STEP - lip, steep_end - lip, at, car.speed * 3.6]
-			# the hardest hit on the body in the 0.7 s after touching down
-			car.test_hit_max = 0.0
-			if best != "":
-				get_tree().create_timer(0.7).timeout.connect(func(): print(best + ", hardest body hit %.1f m/s" % car.test_hit_max)))
 	var t_end := 25.0 if fps_mode else 120.0
 	for a in OS.get_cmdline_user_args():   # --bottime=N: drive for N seconds
 		if a.begins_with("--bottime="):
@@ -1295,7 +1344,30 @@ func _restart() -> void:
 	if track.endless:
 		car.repair_here()   # Endless Road: repaired where you are, the run goes on
 		return
+	if race and race.state == race.State.FINISHED:
+		return   # the results are up: it's going back to the menu
 	car.restart()
+	if race:
+		race.reset()   # back on the line: Space for a new countdown
+
+# Graded race over: blur + results (hud.gd), then back to the menu
+func _on_race_finished(stats: Dictionary) -> void:
+	if hud:
+		hud.show_results(stats)
+	results_left = RESULTS_SECONDS
+
+# Space / A / VR A: on the line it starts the countdown; on the results it
+# goes straight back to the menu
+func _race_button() -> bool:
+	if race == null:
+		return false
+	if race.state == race.State.WAITING:
+		race.begin_countdown()
+		return true
+	if race.state == race.State.FINISHED and results_left >= 0.0 and results_left < RESULTS_SECONDS - 1.5:
+		results_left = 0.0
+		return true
+	return false
 
 # scripted inputs + telemetry, used to tune the physics
 # dev aid: --groundbench times the ground queries the car makes every tick,
@@ -1454,6 +1526,7 @@ func _setup_input() -> void:
 		"throttle": [KEY_W, KEY_UP], "brake": [KEY_S, KEY_DOWN],
 		"steer_left": [KEY_A, KEY_LEFT], "steer_right": [KEY_D, KEY_RIGHT],
 		"handbrake": [KEY_SPACE], "reset": [KEY_R], "restart": [KEY_BACKSPACE], "camera": [KEY_C], "lights": [KEY_H],
+		"rewind": [KEY_X],
 		"shift_up": [KEY_E], "shift_down": [KEY_Q], "auto_gear": [KEY_M], "help": [KEY_F1], "settings": [KEY_F2],
 		"fullscreen": [KEY_F11], "start": [KEY_ENTER, KEY_KP_ENTER, KEY_1, KEY_KP_1], "menu": [KEY_ESCAPE],
 	}
@@ -1471,6 +1544,7 @@ func _setup_input() -> void:
 	_add_joy_btn("shift_up", JOY_BUTTON_RIGHT_SHOULDER)
 	_add_joy_btn("shift_down", JOY_BUTTON_LEFT_SHOULDER)
 	_add_joy_btn("restart", JOY_BUTTON_BACK)
+	_add_joy_btn("rewind", JOY_BUTTON_X)
 	_add_joy_btn("start", JOY_BUTTON_START)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -1492,6 +1566,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("menu") or (event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START):
 		_back_to_menu()
+	elif (event.is_action_pressed("handbrake") or event.is_action_pressed("start")) and _race_button():
+		pass
 	elif event.is_action_pressed("reset"):
 		car.reset_on_track()
 	elif event.is_action_pressed("restart"):
@@ -1528,6 +1604,7 @@ func _load_settings() -> void:
 		grass_quality = int(cf.get_value("world", "grass", 2))
 		biome_fx = clampf(float(cf.get_value("world", "biome_fx", 1.0)), 0.0, 1.0)
 		car_damage = bool(cf.get_value("world", "car_damage", false))
+		graded = bool(cf.get_value("world", "graded", true))
 		car_effects = bool(cf.get_value("world", "car_effects", true))
 		car_fragility = clampf(float(cf.get_value("world", "car_fragility", 0.5)), 0.0, 1.0)
 		CarDamage.fragility = CarDamage.fragility_mult(car_fragility)
@@ -1543,6 +1620,8 @@ func _load_settings() -> void:
 			envc.time_h = float(a.substr(7))
 		elif a.begins_with("--grass="):
 			grass_quality = int(a.substr(8))
+		elif a == "--freeplay" or a == "--graded":   # dev aid: which tab the start screen opens on
+			graded = a == "--graded"
 		elif a == "--damage":
 			car_damage = true
 
@@ -1562,6 +1641,7 @@ func save_settings() -> void:
 	cf.set_value("world", "low_detail", Gfx.low)
 	cf.set_value("world", "baked", Gfx.baked)
 	cf.set_value("world", "car_damage", car_damage)
+	cf.set_value("world", "graded", graded)
 	cf.set_value("world", "car_effects", car_effects)
 	cf.set_value("world", "car_fragility", car_fragility)
 	cf.set_value("world", "dmg_engine", dmg_engine)
@@ -1585,6 +1665,9 @@ func _notification(what: int) -> void:
 # start screen: a map was picked - rebuild the scene straight into it
 func _pick_map(i: int) -> void:
 	map_choice = i
+	# (Endless Road is Freeplay only; a lap map keeps the tab it was picked from)
+	if i == ENDLESS_MAP:
+		graded = false
 	auto_start = true
 	save_settings()
 	_safe_reload()
@@ -1675,6 +1758,13 @@ func _process(_delta: float) -> void:
 			track.set_night(was_dark)
 	if car == null or shot_dir != "":
 		return
+	# race results on screen: back to the menu when the time's up
+	if results_left >= 0.0:
+		results_left -= _delta
+		if results_left <= 0.0 and not test_run:
+			results_left = -1.0
+			_back_to_menu()
+			return
 	# not driving yet, typing in Settings > Codes (the letters must not drive the
 	# car), or sinking in the sea (no control while the screen fades out)
 	if not started or sinking or (hud and hud.code_edit and hud.code_edit.has_focus()):
@@ -1682,7 +1772,14 @@ func _process(_delta: float) -> void:
 		car.in_brake = 0.0
 		car.in_steer = 0.0
 		car.in_handbrake = 0.0
+		car.rewinding = false
 		return
+	# hold X (pad X, VR left X) to rewind (Freeplay only: no rewinding in a
+	# Graded race, the time has to be driven for real)
+	var rw := Input.is_action_pressed("rewind")
+	if vr and xr_left and xr_left.is_button_pressed("ax_button"):
+		rw = true
+	car.rewinding = rw and not car.graded
 	var thr := Input.get_action_strength("throttle")
 	var brk := Input.get_action_strength("brake")
 	var st := Input.get_axis("steer_left", "steer_right")
@@ -1700,6 +1797,18 @@ func _process(_delta: float) -> void:
 			analog = true
 		if xr_right.is_button_pressed("ax_button"):
 			hb = 1.0
+		var lv = car.model.levers
+		if lv:
+			hb = max(hb, lv.hb_pull)   # a hand pulling the handbrake lever
+		_vr_haptics_tick(_delta)
+	if race and race.state != race.State.RACING:
+		# on the line only the throttle does anything (revs); after the finish
+		# the car just rolls to a stop under the results
+		thr = thr if race.waiting() else 0.0
+		brk = 0.0
+		st = 0.0
+		hb = 0.0
+		car.rewinding = false
 	car.in_throttle = thr
 	car.in_brake = brk
 	car.in_steer = st
@@ -1802,6 +1911,10 @@ func _vr_hands_tick() -> void:
 		var fresh: bool = grip > 0.6 and not grip_was.get(xcon, false)
 		grip_was[xcon] = grip > 0.6
 		var free_xf: Transform3D = xcon.global_transform * hand.grip_xf   # where the hand is in your real hand
+		# gear lever / handbrake in the console (a hand on the wheel can't hold them too)
+		var lv = car.model.levers if car else null
+		if lv and not grabs.has(xcon) and lv.vr_hand(xcon, hand, grip, fresh, free_xf):
+			continue
 		if pivot:
 			# grab with the fist, not the controller's tip
 			var fist: Vector3 = free_xf * (hand.fist_local as Vector3)
@@ -1814,6 +1927,7 @@ func _vr_hands_tick() -> void:
 				var r := Vector2(p.x, p.y).length()
 				if Vector2(r - RIM_R, p.z).length() < 0.14:
 					grabs[xcon] = {"last": ang, "acc": 0.0, "w0": wheel_now, "rim": ang - wheel_now}
+					_buzz(xcon, 0.2, 0.03)
 			if grabs.has(xcon):
 				var g: Dictionary = grabs[xcon]
 				g["acc"] += wrapf(ang - g["last"], -PI, PI)   # follows the hand past 180 degrees
@@ -1850,6 +1964,50 @@ func _vr_hands_tick() -> void:
 			car.wheel_target = ang / WHEEL_RATIO
 		else:
 			car.model.wheel_override = NAN
+
+# ---------------------------------------------------------------- VR vibration (haptics)
+# One pulse on a controller. amp 0..1, sec = how long.
+func _buzz(xcon, amp: float, sec: float) -> void:
+	if xcon == null or not is_instance_valid(xcon) or amp <= 0.0:
+		return
+	(xcon as XRController3D).trigger_haptic_pulse("haptic", 0.0, clampf(amp, 0.0, 1.0), sec, 0.0)
+
+var _hap_t := 0.0       # next rumble pulse
+var _hap_shake := 0.0   # car.shake last frame (a jump = a crash)
+var _hap_air := 0.0     # how long we've been in the air
+
+# While driving: crashes and big landings thump both hands; sliding the rear
+# (drifting, wheelspin) and driving on grass rumble them; the gear lever and
+# handbrake click on their own (cockpit_levers.gd).
+func _vr_haptics_tick(dt: float) -> void:
+	if car == null:
+		return
+	var both := [xr_left, xr_right]
+	if car.shake > _hap_shake + 0.08:
+		for c in both:
+			_buzz(c, clampf(0.3 + car.shake, 0.3, 1.0), 0.1 + car.shake * 0.3)
+	_hap_shake = car.shake
+	if not car.grounded:
+		_hap_air = car.air_time
+	elif _hap_air > 0.3:
+		for c in both:
+			_buzz(c, clampf(0.35 + _hap_air * 0.3, 0.0, 1.0), 0.12)
+		_hap_air = 0.0
+	_hap_t -= dt
+	if _hap_t > 0.0:
+		return
+	_hap_t = 0.05
+	var amp := 0.0
+	if car.rewinding:
+		amp = 0.08
+	elif car.grounded and car.speed > 3.0:
+		var burn: float = max(car.rear_slide, clampf(car.spin / 9.0, 0.0, 1.0))
+		amp = clampf(burn, 0.0, 1.0) * 0.4
+		if not car.on_road:
+			amp = max(amp, 0.1 + minf(car.speed / 40.0, 1.0) * 0.2)
+	if amp > 0.03:
+		for c in both:
+			_buzz(c, amp, 0.07)
 
 # VR start menu: aim the lasers at the screen, trigger clicks, stick scrolls
 var vr_scripted := false
@@ -1897,8 +2055,86 @@ var sim_grip := {}   # dev aid: controller -> fake grip value (no headset)
 func _setup_vr() -> void:
 	_make_xr_rig(car.model.body, car.model.driver_eye, false)
 	car.model.set_mirrors_active.call_deferred(true)
+	if car.model.levers:
+		car.model.levers.buzz = _buzz   # gear lever / handbrake clicks on the controller
 	if "--vrgrabtest" in OS.get_cmdline_user_args():
 		_vr_grab_test()
+	if "--levertest" in OS.get_cmdline_user_args():
+		_lever_test()
+
+# dev aid (with --vrsim): the right hand grabs the gear lever, pulls it back
+# twice and pushes it forward once, then pulls the handbrake up and lets go;
+# prints the gears and the handbrake. --grabshot=<png> pictures the console.
+func _lever_test() -> void:
+	await get_tree().create_timer(1.5).timeout
+	var lv = car.model.levers
+	var hand = hands[xr_right]
+	var place := func(world: Vector3):
+		# put the controller so the fist lands on `world`
+		var xf: Transform3D = xr_right.global_transform * hand.grip_xf
+		xr_right.global_position += world - xf * (hand.fist_local as Vector3)
+	car.in_brake = 1.0   # hold the car still
+	var up: Vector3 = car.model.body.global_transform.basis.y.normalized()
+	var back: Vector3 = car.model.body.global_transform.basis.z.normalized()
+	var g0: int = car.gear
+	for move in [1.0, 1.0, -1.0]:
+		place.call(lv.knob_pos())
+		await get_tree().process_frame
+		sim_grip[xr_right] = 1.0
+		await get_tree().process_frame
+		for i in 12:
+			var a: float = move * 0.3 * (i + 1) / 12.0
+			place.call(lv.shift_pivot.global_position + (up * cos(a) + back * sin(a)) * lv.shift_len)
+			await get_tree().process_frame
+		sim_grip[xr_right] = 0.0
+		await get_tree().process_frame
+		print("LEVER %s -> gear %d" % ["back" if move > 0 else "forward", car.gear])
+	print("LEVER gears: started %d, ended %d (expected %d)" % [g0, car.gear, min(g0 + 2, 6) - 1])
+	# handbrake: grab the handle and lift it
+	place.call(lv.handle_pos())
+	await get_tree().process_frame
+	sim_grip[xr_right] = 1.0
+	await get_tree().process_frame
+	for i in 15:
+		var a: float = lv.HB_REST + lv.HB_RANGE * (i + 1) / 15.0
+		place.call(lv.hb_pivot.global_position + (back * cos(a) + up * sin(a)) * lv.hb_len)
+		await get_tree().process_frame
+	await get_tree().process_frame
+	print("LEVER handbrake pulled: hb_pull %.2f  car.in_handbrake %.2f" % [lv.hb_pull, car.in_handbrake])
+	xr_cam.rotation = Vector3(-0.85, -0.55, 0.0)   # look down at the console for the picture
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--grabshot="):
+			get_viewport().get_texture().get_image().save_png(a.substr(11))
+	sim_grip[xr_right] = 0.0
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("LEVER handbrake released: hb_pull %.2f" % lv.hb_pull)
+	get_tree().quit()
+
+# dev aid: --rewindtest drives off the line for 4 s, rewinds for 1 s (2 s of
+# driving at 2x), lets go and drives on; prints where the car was each time
+func _rewind_test() -> void:
+	set_process(false)
+	await get_tree().create_timer(1.0).timeout
+	car.in_throttle = 1.0
+	await get_tree().create_timer(2.0).timeout
+	var p2: Vector3 = car.global_position
+	var od2: float = car.odometer
+	await get_tree().create_timer(2.0).timeout
+	var p4: Vector3 = car.global_position
+	print("REWIND driven 4 s: odometer %.1f m, %.1f s of history, %.0f km/h" % [car.odometer, car.rewind_seconds_left(), car.speed * 3.6])
+	car.in_throttle = 0.0
+	car.rewinding = true
+	await get_tree().create_timer(1.0).timeout
+	car.rewinding = false
+	var pr: Vector3 = car.global_position
+	print("REWIND after 1 s held: %.1f m from the 2 s point, %.1f m back from the 4 s point, odometer %.1f (was %.1f at 2 s)" % [pr.distance_to(p2), pr.distance_to(p4), car.odometer, od2])
+	car.in_throttle = 1.0
+	await get_tree().create_timer(1.0).timeout
+	print("REWIND drove on 1 s: %.1f m further, %.0f km/h" % [car.global_position.distance_to(pr), car.speed * 3.6])
+	get_tree().quit()
 
 # dev aid (with --vrsim): both hands take the wheel at 9 and 3 o'clock, turn it
 # a quarter turn left, then let go; prints what the car's front wheels did
@@ -1939,7 +2175,7 @@ func _vr_grab_test() -> void:
 	# floating info panel above the dash
 	var info := Label3D.new()
 	info.name = "VRInfo"
-	info.text = "Grip on the wheel: grab and steer (or L stick)   R trigger: throttle   L trigger: brake   A: handbrake\nB: reset car   X: restart   Y: recenter view   Menu button: back to the menu"
+	info.text = "Grip on the wheel: grab and steer (or L stick)   R trigger: throttle   L trigger: brake   A: handbrake\nGrip on the gear lever: pull back = up, push forward = down   Grip on the handbrake: pull it up\nHold X: rewind   B: reset car   L stick click: restart   Y: recenter view   Menu button: back to the menu"
 	info.font_size = 32
 	info.pixel_size = 0.0012
 	info.position = Vector3(-0.37, 1.85, -0.9)
@@ -1956,11 +2192,15 @@ func _on_xr_button(name: String, left: bool) -> void:
 	if name == "menu_button":
 		_back_to_menu()          # menu button: back to the start menu
 	elif name == "ax_button" and left:
-		_restart()               # X: back to the start line
+		pass                     # X: rewind while held (read in _process)
+	elif name == "ax_button" and _race_button():
+		pass                     # A: start the countdown / leave the results
+	elif name == "primary_click" and left:
+		_restart()               # left stick click: back to the start line
 	elif name == "by_button" and not left:
 		car.reset_on_track()     # B: put the car back on the road
 	elif (name == "by_button" and left) or name == "primary_click":
-		_vr_recenter()   # Y / stick click: recenter
+		_vr_recenter()   # Y / right stick click: recenter
 
 # ---------------------------------------------------------------- screenshots (dev aid)
 func _run_screenshots() -> void:
@@ -2075,4 +2315,264 @@ func _run_screenshots() -> void:
 		var img := get_viewport().get_texture().get_image()
 		img.save_png(shot_dir.path_join(n + ".png"))
 		print("saved ", n)
+	get_tree().quit()
+
+# dev aid: --racetest [--keepghost] [--shot-race=prefix] runs a Graded race with
+# scripted laps: checks the car waits on the line, the 3-2-1 countdown, three
+# laps (each 2 s of full throttle, then counted as a lap), the ghost gaps and
+# the results. Run twice with --keepghost to see the gaps against the first
+# run's ghost. Uses user://ghosts_test/ and doesn't touch the profile.
+func _race_test() -> void:
+	set_process(false)   # the test drives, not the keyboard
+	var shot := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--shot-race="):
+			shot = a.substr(12)
+	await get_tree().create_timer(1.0).timeout
+	if race == null:
+		print("RACE none (Freeplay)")
+		get_tree().quit()
+		return
+	race.lap_split.connect(func(n, lt, rt, gap, has):
+		print("RACE lap %d: %.2f s (race %.2f s)  gap %s" % [n, lt, rt, ("%+.2f s" % gap) if has else "none (no ghost)"]))
+	race.finished.connect(func(s):
+		print("RACE finished: total %.2f  grade %s  laps %s  points %d  new best %s" % [s["total"], s["grade"], str(s["laps"]), s["points"], s["new_best"]]))
+	var p0: Vector3 = car.global_position
+	car.in_throttle = 1.0
+	await get_tree().create_timer(1.0).timeout
+	print("RACE waiting: state=%d frozen=%s moved %.2f m, start text shown=%s" % [race.state, car.frozen, car.global_position.distance_to(p0), hud.start_lbl.visible])
+	race.begin_countdown()
+	await get_tree().create_timer(1.3).timeout
+	print("RACE countdown: state=%d showing '%s' frozen=%s moved %.2f m" % [race.state, hud.count_lbl.text, car.frozen, car.global_position.distance_to(p0)])
+	if shot != "":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(shot + "_countdown.png")
+	while race.state != race.State.RACING:
+		await get_tree().process_frame
+	print("RACE GO: frozen=%s lap_time=%.2f ghost=%s" % [car.frozen, car.lap_time, "yes, %.2f s" % ghost.best_time if ghost.best_time > 0.0 else "none"])
+	var p_ghost_check := Vector3.ZERO
+	for lap in race.LAPS:
+		var lt0: float = car.lap_time
+		while car.lap_time < 2.0:
+			car.in_throttle = 1.0
+			car.in_brake = 0.0
+			await get_tree().process_frame
+			if lap == 1 and p_ghost_check == Vector3.ZERO and car.lap_time >= 1.0:
+				p_ghost_check = car.global_position
+				if ghost.best_time > 0.0:
+					print("RACE ghost on lap 2 at 1 s: %.2f m from the car (same inputs, should be close), visible=%s" % [ghost.global_position.distance_to(car.global_position), ghost.visible])
+		car.lap_completed.emit(car.lap_time, car.lap_time)   # as if the line was crossed here
+		car.lap_time = 0.0
+		car.restart()   # back to the line so every scripted lap is the same
+		car.laps = lap + 1
+		await get_tree().process_frame
+		if lap == 0 and shot != "":
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot + "_lap1.png")
+	car.in_throttle = 0.0
+	await get_tree().create_timer(2.5).timeout
+	print("RACE after finish: state=%d clock_on=%s inputs zeroed=%s results=%s ghost saved=%s splits=%s" % [race.state, car.clock_on, car.in_throttle == 0.0, hud.results_panel != null, FileAccess.file_exists(ghost._path()), str(ghost.splits)])
+	if shot != "":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(shot + "_results.png")
+	get_tree().quit()
+
+# dev aid: --deertest [--shot-deer=png] on Endless Road: puts a deer standing in
+# the road ahead, drives into it at --speed= km/h (default 90), prints how far
+# and high it flew and what the hit did to the car
+func _deer_test() -> void:
+	set_process(false)
+	await get_tree().create_timer(1.5).timeout
+	if deer == null:
+		print("DEER none (not Endless Road)")
+		get_tree().quit()
+		return
+	var kmh := 90.0
+	var shot := ""
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--speed="):
+			kmh = float(a.substr(8))
+		elif a.begins_with("--shot-deer="):
+			shot = a.substr(12)
+	deer.next_spawn = 1e9   # only the test deer
+	var fwd := Vector3(-sin(car.yaw), 0.0, -cos(car.yaw))
+	car.vel = fwd * kmh / 3.6
+	var i: int = car.track_idx + 20
+	var d: Dictionary = deer.spawn_at(track.pts[i], Vector3(fwd.z, 0, -fwd.x))
+	d["stop_at"] = 0.0
+	d["stop_t"] = 1e9   # stands in the road
+	if shot != "":
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(shot.replace(".png", "_stand.png"))
+	var v0: float = car.vel.length()
+	var t := 0.0
+	while d["state"] == "walk" and t < 5.0:
+		car.in_throttle = 0.6
+		await get_tree().physics_frame
+		t += get_physics_process_delta_time()
+	if d["state"] == "walk":
+		print("DEER missed (car at %.0f km/h)" % (car.speed * 3.6))
+		get_tree().quit()
+		return
+	print("DEER before the hit: engine %.2f" % car.engine_dmg)
+	var hit_p: Vector3 = d["pos"]
+	var dv: Vector3 = d["vel"]
+	# steering after the hit, hands off the wheel: how far it kicks, and that it settles
+	car.in_steer = 0.0
+	var steer_peak := 0.0
+	var tw := 0.0
+	while tw < 2.2:
+		await get_tree().physics_frame
+		tw += get_physics_process_delta_time()
+		if tw < 1.6:
+			steer_peak = maxf(steer_peak, absf(car.steer))
+	print("DEER steering: kicked up to %.1f deg in the 1.6 s after the hit, %.1f deg when it settled (wobble left %.2f s)" % [rad_to_deg(steer_peak), rad_to_deg(absf(car.steer)), car.deer_wobble])
+	print("DEER hit at %.0f km/h: thrown at %.1f m/s (%.1f up), car now %.1f m/s, shake %.2f, engine %.2f wheels %s" % [v0 * 3.6, dv.length(), dv.y, car.vel.length(), car.shake, car.engine_dmg, str(car.wheel_dmg)])
+	car.in_throttle = 0.0
+	car.in_brake = 0.0
+	var top := 0.0
+	var shot_done := false
+	while d["state"] == "fly" and t < 20.0:
+		await get_tree().process_frame
+		t += get_process_delta_time()
+		top = maxf(top, (d["pos"] as Vector3).y - hit_p.y)
+		if shot != "" and not shot_done and (d["pos"] as Vector3).y - hit_p.y > 4.0:
+			shot_done = true
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot)
+	var land: Vector3 = d["pos"]
+	print("DEER landed %.0f m away, %.1f m high at the top, state=%s, damage on=%s engine %.2f wheels %s" % [Vector2(land.x - hit_p.x, land.z - hit_p.z).length(), top, d["state"], car.model.damage_enabled, car.engine_dmg, str(car.wheel_dmg)])
+	get_tree().quit()
+
+# dev aid: --resettest: where the car starts (metres along the road from the
+# start/finish line, - = behind it), R right at the start (should stay put),
+# then R after driving (should land RESET_BACK metres behind)
+func _reset_test() -> void:
+	set_process(false)
+	await get_tree().create_timer(1.0).timeout
+	var along := func() -> float:
+		return (car.global_position - track.pts[0]).dot(track.tans[0])
+	var p0: Vector3 = car.global_position
+	print("RESET start: %.1f m from the line, track_idx %d of %d" % [along.call(), car.track_idx, track.pts.size()])
+	car.reset_on_track()
+	print("RESET R at the start: moved %.2f m" % car.global_position.distance_to(p0))
+	car.in_throttle = 1.0
+	await get_tree().create_timer(4.0).timeout
+	car.in_throttle = 0.0
+	car.vel = Vector3.ZERO
+	var before: Vector3 = car.global_position
+	var od: float = car.odometer
+	car.reset_on_track()
+	print("RESET after %.0f m of driving: R moved the car %.1f m (straight line), now %.1f m from the line, laps %d" % [od, car.global_position.distance_to(before), along.call(), car.laps])
+	get_tree().quit()
+
+# dev aid: --carlineup [--lineup-shot=prefix] puts the 8 Poly Cache cars in a
+# row beside the road and pictures them from the side and from the front
+func _car_lineup() -> void:
+	set_process(false)
+	await get_tree().create_timer(1.0).timeout
+	var shot := "lineup"
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--lineup-shot="):
+			shot = a.substr(14)
+	var ids := ["car_kestrel", "car_pique", "car_stiletto", "car_razorback", "car_bane", "car_fenrir", "car_mark1"]
+	var cols := [Color(0.75, 0.05, 0.05), Color(0.9, 0.9, 0.9), Color(0.0, 0.66, 0.95), Color(1.0, 0.72, 0.0),
+		Color(0.03, 0.05, 0.16), Color(0.42, 0.0, 1.0), Color(0.0, 0.56, 0.27), Color(1.0, 0.5, 1.0)]
+	var base: Vector3 = car.global_position
+	var fwd := Vector3(-sin(car.yaw), 0, -cos(car.yaw))
+	var right := Vector3(-fwd.z, 0, fwd.x)
+	car.visible = false
+	if hud:
+		hud.visible = false
+	var models := []
+	for i in ids.size():
+		var m = Car.CarModelProc.create(Profile.CARS[ids[i]])
+		add_child(m)
+		m.build()
+		m.set_paint(cols[i])
+		if "--lineup-lights" in OS.get_cmdline_user_args():
+			m.set_headlights(true)   # (shows the Pique's pop-up lamps up)
+			m.update_visuals(0, 0, 0, 0, 0, 1.0)
+		# one behind the other down the middle of the road, 12 m apart
+		var ti: int = car.track_idx + 10 + i * 6
+		var p: Vector3 = track.pts[ti]
+		p.y = track.ground_h(p.x, p.z)
+		var tg: Vector3 = track.tans[ti]
+		m.global_transform = Transform3D(Basis.looking_at(Vector3(tg.x, 0, tg.z).normalized(), Vector3.UP), p)
+		models.append(m)
+		var tag := Label3D.new()   # the car's name floating above it
+		tag.text = Profile.item_name(ids[i])
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.font_size = 96
+		tag.pixel_size = 0.006
+		tag.outline_size = 18
+		tag.no_depth_test = true
+		tag.position = Vector3(0, 2.45, 0)
+		m.add_child(tag)
+		print("LINEUP %s built: %d wheels, shell %s" % [ids[i], m.wheels.size(), m.body.get_node_or_null("Shell") != null])
+	var c := Camera3D.new()
+	add_child(c)
+	c.current = true
+	c.fov = 50
+	# all of them three-quarter from the front, then each one from the side
+	var mid: Vector3 = (models[3].global_position + models[4].global_position) * 0.5
+	var far: Vector3 = models[models.size() - 1].global_position
+	var rgt: Vector3 = models[4].global_basis.x
+	c.global_position = far + (far - mid).normalized() * 14.0 + rgt * 1.5 + Vector3.UP * 7.0
+	c.look_at(mid + Vector3.UP * 0.5)
+	await get_tree().create_timer(0.5).timeout
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png(shot + "_all.png")
+	for i in models.size():
+		for j in models.size():
+			models[j].visible = j == i   # one car per picture
+		var mp: Vector3 = models[i].global_position
+		var mf: Vector3 = -models[i].global_basis.z
+		var mr: Vector3 = models[i].global_basis.x
+		c.global_position = mp + mf * 4.8 + mr * 3.0 + Vector3.UP * 1.7
+		c.look_at(mp + Vector3.UP * 0.7)
+		await get_tree().process_frame
+		await RenderingServer.frame_post_draw
+		get_viewport().get_texture().get_image().save_png(shot + "_%d_%s.png" % [i + 1, String(Profile.item_name(ids[i])).to_lower().replace("-", "")])
+	# dev: --topdown[=n] also pictures one car (n = its index in ids, Fenrir by
+	# default) from above, the side, the rear and its wheel
+	var td := -1
+	for a in OS.get_cmdline_user_args():
+		if a == "--topdown":
+			td = 5
+		elif a.begins_with("--topdown="):
+			td = int(a.substr(10))
+	if td >= 0:
+		for i in [td]:
+			for j in models.size():
+				models[j].visible = j == i
+			var tp: Vector3 = models[i].global_position
+			var tf: Vector3 = -models[i].global_basis.z
+			c.global_position = tp + tf * 3.2 + Vector3.UP * 3.0
+			c.look_at(tp + tf * 1.4 + Vector3.UP * 0.6)
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot + "_top%d.png" % i)
+			var tr: Vector3 = models[i].global_basis.x
+			c.global_position = tp + tr * 6.5 + Vector3.UP * 1.1
+			c.look_at(tp + Vector3.UP * 0.6)
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot + "_side%d.png" % i)
+			c.global_position = tp - tf * 5.0 + tr * 3.5 + Vector3.UP * 2.0
+			c.look_at(tp + Vector3.UP * 0.7)
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot + "_rear%d.png" % i)
+			c.global_position = tp + tf * -1.35 + tr * 2.6 + Vector3.UP * 0.6
+			c.look_at(tp + tf * -1.35 + tr * 0.8 + Vector3.UP * 0.35)
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot + "_wheel%d.png" % i)
+			# close-up of the glasshouse (window edges) from the front quarter
+			c.global_position = tp + tf * 1.8 + tr * 1.9 + Vector3.UP * 1.7
+			c.look_at(tp + tf * 0.1 + Vector3.UP * 0.95)
+			await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			get_viewport().get_texture().get_image().save_png(shot + "_glass%d.png" % i)
 	get_tree().quit()

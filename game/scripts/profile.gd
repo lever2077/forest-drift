@@ -69,6 +69,8 @@ const RARITY_COLORS := [Color(0.62, 0.64, 0.68), Color(0.25, 0.5, 1.0), Color(1.
 # Cache, the rest from the Basic Cache); -1 for the stock skin and old skins
 # that no cache gives any more
 static func skin_tier(id: String) -> int:
+	if CARS.has(id):
+		return item_tier(String(CARS[id].get("cache", "")), id)
 	return item_tier("neon" if id.begins_with("neon_") else "basic", id)
 
 # tier of an item in a cache: 0 = C, 1 = B, 2 = A, 3 = S (-1 if not in it)
@@ -97,10 +99,23 @@ static func skin_neon(id: String) -> bool:
 # ---------------------------------------------------------------- caches
 # Opening a cache costs "price" points and gives one random item, rolled by
 # tier (cache_tiers). Duplicates stack in the inventory.
+# "tab": which tab of the Caches screen it's on (Cars or Wraps)
 const CACHES := [
-	{"id": "basic", "name": "Basic Cache", "price": 100},
-	{"id": "neon", "name": "Neon Cache", "price": 1000, "tint": Color(0.2, 1.0, 0.9)},
+	{"id": "poly", "name": "Poly Cache", "price": 10000, "tint": Color(1.0, 0.4, 0.1), "tab": "cars"},
+	{"id": "basic", "name": "Basic Cache", "price": 100, "tab": "wraps"},
+	{"id": "neon", "name": "Neon Cache", "price": 1000, "tint": Color(0.2, 1.0, 0.9), "tab": "wraps"},
 ]
+
+# Poly Cache: cars. Percentages (they add up to 100), split evenly between
+# the two cars in each tier: D 60%, B 30%, A 8%, S 2%. (D uses the bottom
+# rarity colour, grey.)
+const POLY_TIERS := [
+	[60.0, ["car_mark1"]],                        # D: Boxius
+	[30.0, ["car_kestrel", "car_stiletto"]],      # B
+	[8.0, ["car_razorback", "car_fenrir"]],       # A
+	[2.0, ["car_bane", "car_pique"]],             # S
+]
+const POLY_TIER_NAMES := ["D", "B", "A", "S"]
 
 static func cache_tiers(id: String) -> Array:
 	match id:
@@ -108,6 +123,8 @@ static func cache_tiers(id: String) -> Array:
 			return BASIC_TIERS
 		"neon":
 			return _neon_tiers()
+		"poly":
+			return POLY_TIERS
 	return []
 
 # one weighted roll: pick a tier by its chance, then a skin in it at random
@@ -135,12 +152,31 @@ const STOCK_CAR := "car_350z"
 const CARS := {
 	"car_350z": {"name": "350Z Nismo (original)", "info": "the built-in car, full damage model", "model": ""},
 	"car_cc96_2": {"name": "CC96 Sport", "info": "IceMaan CC96 with a wing: soft body, doors, bonnet, bumpers, wing, lights and glass all break", "model": "cc96", "body": 2, "rims": 2, "spoiler": true},
+	# Poly Cache cars (car_model_proc.gd): you own them once the cache gives you one
+	"car_kestrel": {"name": "Kestrel", "info": "boxy hot hatch with a roof spoiler", "model": "proc", "proc": "kestrel", "cache": "poly"},
+	"car_pique": {"name": "Pique", "info": "squared-off coupe with a ducktail", "model": "proc", "proc": "pique", "cache": "poly"},
+	"car_stiletto": {"name": "Stiletto", "info": "curvy little mid-engine classic with covered lamps", "model": "proc", "proc": "stiletto", "cache": "poly"},
+	"car_razorback": {"name": "Razorback", "info": "long-tailed racing coupe", "model": "proc", "proc": "razorback", "cache": "poly"},
+	"car_bane": {"name": "Bane", "info": "classic muscle coupe with a chrome grille", "model": "proc", "proc": "bane", "cache": "poly"},
+	"car_fenrir": {"name": "Fenrir", "info": "low endurance racer with tall wheel humps", "model": "proc", "proc": "fenrir", "cache": "poly"},
+	"car_mark1": {"name": "Boxius", "info": "boxy off-roader with a spare wheel", "model": "proc", "proc": "mark1", "cache": "poly"},
 }
 static var equipped_car := STOCK_CAR
 
+static func is_car(id: String) -> bool:
+	return CARS.has(id)
+
+# the built-in cars are always yours; cache cars once you've won one
+static func owns_car(id: String) -> bool:
+	if not CARS.has(id):
+		return false
+	if String(CARS[id].get("cache", "")) == "":
+		return true
+	return item_count(id) > 0
+
 static func equip_car(id: String) -> void:
 	load_profile()
-	if CARS.has(id):
+	if owns_car(id):
 		equipped_car = id
 		save_profile()
 
@@ -148,6 +184,37 @@ static var points := 0
 static var inventory := {}     # item id -> count
 static var equipped_skin := STOCK_SKIN
 static var redeemed: Array = []   # codes already used on this save (each works once)
+static var best_grades := {}      # map index (as a string) -> best grade in Graded mode ("S".."F")
+const GRADE_ORDER := "SABCDF"     # best first
+
+# Graded mode: keep the best grade each map has had
+static func record_grade(map_idx: int, grade: String) -> void:
+	load_profile()
+	var k := str(map_idx)
+	var old := String(best_grades.get(k, ""))
+	if old == "" or GRADE_ORDER.find(grade) < GRADE_ORDER.find(old):
+		best_grades[k] = grade
+		save_profile()
+
+static func best_grade(map_idx: int) -> String:
+	load_profile()
+	return String(best_grades.get(str(map_idx), ""))
+
+# Graded mode: the fastest finished 3-lap race on each map (seconds)
+static var best_times := {}       # map index (as a string) -> seconds
+static func record_time(map_idx: int, t: float) -> bool:
+	load_profile()
+	var k := str(map_idx)
+	var old := float(best_times.get(k, 0.0))
+	if old <= 0.0 or t < old:
+		best_times[k] = t
+		save_profile()
+		return true
+	return false
+
+static func best_time(map_idx: int) -> float:
+	load_profile()
+	return float(best_times.get(str(map_idx), 0.0))
 static var _loaded := false
 
 # v1.2-1.3 kept named players in user://players/. Bring the last one played
@@ -188,6 +255,8 @@ static func load_profile() -> void:
 	equipped_skin = STOCK_SKIN
 	equipped_car = STOCK_CAR
 	redeemed = []
+	best_grades = {}
+	best_times = {}
 	var cf := ConfigFile.new()
 	if cf.load(PATH) == OK:
 		points = int(cf.get_value("profile", "points", 0))
@@ -199,8 +268,29 @@ static func load_profile() -> void:
 		equipped_car = String(cf.get_value("profile", "car", STOCK_CAR))
 		var rc = cf.get_value("profile", "codes", [])
 		redeemed = rc if rc is Array else []
-		if not CARS.has(equipped_car):
+		var bg = cf.get_value("profile", "best_grades", {})
+		best_grades = bg if bg is Dictionary else {}
+		var bt = cf.get_value("profile", "best_times", {})
+		best_times = bt if bt is Dictionary else {}
+		# cars taken out of the game (the Pip): drop them from old saves
+		for gone in REMOVED_ITEMS:
+			inventory.erase(gone)
+		if not owns_car(equipped_car):
 			equipped_car = STOCK_CAR
+
+		# a one-off wipe of everyone's points and inventory (cars, skins): a save
+		# from before WIPE_ID starts again from nothing, once. Codes already used
+		# stay used, and best grades and times are kept.
+		if dev_path == "" and String(cf.get_value("profile", "wipe", "")) != WIPE_ID:
+			points = 0
+			inventory = {}
+			equipped_skin = STOCK_SKIN
+			equipped_car = STOCK_CAR
+			save_profile()
+
+# change this to wipe every save's points and inventory again
+const WIPE_ID := "2026-11-28"
+const REMOVED_ITEMS := ["car_pip"]
 
 static func save_profile() -> void:
 	var cf := ConfigFile.new()
@@ -209,6 +299,9 @@ static func save_profile() -> void:
 	cf.set_value("profile", "skin", equipped_skin)
 	cf.set_value("profile", "car", equipped_car)
 	cf.set_value("profile", "codes", redeemed)
+	cf.set_value("profile", "best_grades", best_grades)
+	cf.set_value("profile", "best_times", best_times)
+	cf.set_value("profile", "wipe", WIPE_ID)
 	cf.save(PATH)
 
 static func add_points(n: int) -> void:
@@ -219,6 +312,8 @@ static func add_points(n: int) -> void:
 static func item_name(id: String) -> String:
 	if is_skin(id):
 		return _skin(id)["name"]
+	if CARS.has(id):
+		return String(CARS[id]["name"])
 	return id
 
 static func item_count(id: String) -> int:
@@ -242,6 +337,8 @@ static func remove_item(id: String, count := 1) -> void:
 		inventory.erase(id)
 		if equipped_skin == id:
 			equipped_skin = STOCK_SKIN
+		if equipped_car == id:
+			equipped_car = STOCK_CAR
 	save_profile()
 
 static func find_cache(id: String) -> Dictionary:
@@ -293,6 +390,14 @@ static func redeem_code(text: String) -> Array:
 	var reward: Dictionary = CODES[key]
 	var pts := int(reward.get("points", 0))
 	points += pts
+	var items: Array = reward.get("items", [])
+	for id in items:
+		inventory[id] = item_count(id) + 1
 	redeemed.append(key)
 	save_profile()
-	return [true, "Code redeemed: +%d points!" % pts]
+	var got := []
+	if pts > 0:
+		got.append("+%d points" % pts)
+	if not items.is_empty():
+		got.append("%d cars (Inventory > Cars)" % items.size())
+	return [true, "Code redeemed: %s!" % ", ".join(got)]

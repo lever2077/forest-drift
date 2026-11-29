@@ -436,6 +436,7 @@ func build() -> void:
 	mi.name = "Shell"
 	body.add_child(mi)
 	_build_steering_wheel()
+	_build_levers(L(Vector3(0, 0.495, 0.05)), 0.145, L(Vector3(0.11, 0.5, 0.0)), 0.24)
 	_build_mirrors()
 	_build_labels()
 	_build_wheels()
@@ -929,8 +930,7 @@ func _build_interior(mb) -> void:
 	# centre stack and shifter
 	mb.box("interior", Transform3D(Basis(Vector3.RIGHT, 0.3), L(Vector3(0, 0.58, 0.36))), Vector3(0.26, 0.28, 0.08))
 	mb.box("alu", Transform3D(Basis(Vector3.RIGHT, 0.3), L(Vector3(0, 0.6, 0.325))), Vector3(0.2, 0.08, 0.005))
-	mb.cylinder("interior", Transform3D(Basis(), L(Vector3(0, 0.55, 0.05))), 0.012, 0.01, 0.16, 8)
-	mb.ellipsoid("alu", Transform3D(Basis(), L(Vector3(0, 0.64, 0.05))), Vector3(0.028, 0.03, 0.028), 12, 8)
+	# (the gear lever itself is a moving part: cockpit_levers.gd)
 	mb.box("interior", Transform3D(Basis(), L(Vector3(0, 0.5, -0.3))), Vector3(0.18, 0.06, 0.4))
 	# seats
 	for sx in [-0.37, 0.37]:
@@ -1002,9 +1002,7 @@ func _build_interior_details(mb) -> void:
 	# ---- console: shift boot and surround, handbrake, cupholders, armrest
 	mb.ellipsoid("leather", Transform3D(Basis(), L(Vector3(0, 0.495, 0.05))), Vector3(0.05, 0.035, 0.06), 14, 8)
 	mb.torus("alu", Transform3D(Basis(), L(Vector3(0, 0.49, 0.05))), 0.058, 0.005, 20, 6)
-	mb.beam("interior", L(Vector3(0.11, 0.5, -0.24)), L(Vector3(0.11, 0.565, -0.02)), Vector3.UP, 0.03, 0.026, 0.03, 0.026)
-	mb.beam("leather", L(Vector3(0.11, 0.545, -0.1)), L(Vector3(0.11, 0.572, 0.0)), Vector3.UP, 0.034, 0.03, 0.034, 0.03)
-	mb.cylinder("chrome", Transform3D(face_b, L(Vector3(0.11, 0.575, 0.012))), 0.009, 0.009, 0.012, 10)
+	# (the handbrake lever is a moving part too: cockpit_levers.gd)
 	mb.box("trim", Transform3D(Basis(), L(Vector3(0.11, 0.497, -0.12))), Vector3(0.045, 0.004, 0.24))
 	for cz in [-0.1, -0.19]:
 		mb.cylinder("trim", Transform3D(Basis(), L(Vector3(-0.05, 0.527, float(cz)))), 0.034, 0.03, 0.01, 16)
@@ -1062,6 +1060,16 @@ func _build_interior_details(mb) -> void:
 			var nb := gb * Basis(Vector3.UP, -2.2)
 			mb.box("needle", Transform3D(nb, gp + nb * Vector3(r * 0.38, float(fy), 0)), Vector3(r * 0.8, 0.002, 0.004))
 			mb.cylinder("trim", Transform3D(gb, gp + gb * Vector3(0, float(fy), 0)), 0.008, 0.008, 0.004, 10)
+
+# gear lever + handbrake as moving parts (desktop animation, VR hands can grab them)
+const CockpitLevers = preload("res://scripts/cockpit_levers.gd")
+var levers   # cockpit_levers.gd
+
+func _build_levers(shift_base: Vector3, shift_len: float, hb_at: Vector3, hb_len: float) -> void:
+	levers = CockpitLevers.new()
+	levers.name = "Levers"
+	body.add_child(levers)
+	levers.build(self, shift_base, shift_len, hb_at, hb_len)
 
 func _build_steering_wheel() -> void:
 	var pivot := Node3D.new()

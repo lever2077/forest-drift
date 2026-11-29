@@ -9,6 +9,7 @@
 extends Control
 
 const Profile = preload("res://scripts/profile.gd")
+const CarIcon = preload("res://scripts/car_icon.gd")
 
 const RARITY := Profile.RARITY_COLORS
 const CARD_W := 150.0
@@ -133,6 +134,23 @@ func _card(id: String, tier: int) -> Control:
 	sb.border_width_bottom = 8
 	sb.set_corner_radius_all(6)
 	card.add_theme_stylebox_override("panel", sb)
+	# a car: its side view
+	if Profile.is_car(id):
+		var ic = CarIcon.new()
+		ic.proc_id = String(Profile.CARS[id].get("proc", "kestrel"))
+		ic.color = rc.lightened(0.35)
+		ic.position = Vector2(8, 20)
+		ic.size = Vector2(CARD_W - 16.0, 74)
+		card.add_child(ic)
+		var cl := Label.new()
+		cl.text = Profile.item_name(id)
+		cl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cl.position = Vector2(6, 100)
+		cl.size = Vector2(CARD_W - 12.0, 56)
+		cl.add_theme_font_size_override("font_size", 19)
+		cl.add_theme_color_override("font_color", Color(0.92, 0.93, 0.95))
+		card.add_child(cl)
+		return card
 	# the paint colour; neon skins glow
 	var neon := Profile.skin_neon(id)
 	var c := Profile.skin_color(id)

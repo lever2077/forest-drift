@@ -6,6 +6,7 @@ extends Node3D
 
 const CarModel = preload("res://scripts/car_model.gd")
 const CarModelExt = preload("res://scripts/car_model_ext.gd")
+const CarModelProc = preload("res://scripts/car_model_proc.gd")
 const Profile = preload("res://scripts/profile.gd")
 const WHEEL_R := 0.33
 
@@ -38,11 +39,7 @@ func _build_model(p_car: String, p_skin: String) -> void:
 	car_id = p_car
 	skin = p_skin
 	var def: Dictionary = Profile.CARS.get(p_car, Profile.CARS[Profile.STOCK_CAR])
-	if String(def.get("model", "")) != "":
-		model = CarModelExt.new()
-		model.def = def
-	else:
-		model = CarModel.new()
+	model = CarModelProc.create(def)   # 350Z, downloaded body kit, or a Poly Cache car
 	add_child(model)
 	model.build()
 	model.set_paint(Profile.skin_color(p_skin), Profile.skin_neon(p_skin))

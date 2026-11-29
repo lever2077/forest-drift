@@ -2,6 +2,7 @@
 extends CanvasLayer
 
 const Profile = preload("res://scripts/profile.gd")
+const CarIcon = preload("res://scripts/car_icon.gd")
 const Updater = preload("res://scripts/updater.gd")
 const Gfx = preload("res://scripts/gfx.gd")
 const CrateRoll = preload("res://scripts/crate_roll.gd")
@@ -37,8 +38,10 @@ const CONTROLS := {
 		["Steer", "A  D  /  Left Right arrows"],
 		["Handbrake", "Space"],
 		["Change camera  (chase / hood / cockpit)", "C"],
-		["Reset car onto the road", "R"],
-		["Repair the car (Endless Road: right where you are; other maps: back to the start line)", "Backspace"],
+		["Reset car onto the road  (10 m back)", "R"],
+		["Start the race  (Graded, on the line) / skip the results", "Space"],
+		["Repair the car (Endless Road: right where you are; races: back to the start line)", "Backspace"],
+		["Rewind  (Freeplay only, up to 10 seconds)", "Hold X"],
 		["Back to the map select screen", "Esc"],
 		["Headlights", "H"],
 		["Manual shift down / up", "Q  /  E"],
@@ -53,9 +56,10 @@ const CONTROLS := {
 		["Steer", "Left stick"],
 		["Handbrake", "A  (Cross)"],
 		["Change camera", "B  (Circle)"],
-		["Reset car onto the road", "Y  (Triangle)"],
+		["Reset car onto the road  (10 m back)", "Y  (Triangle)"],
 		["Manual shift down / up", "LB  /  RB"],
-		["Restart from the start line", "Back / View"],
+		["Restart from the start line  (races: back to the line)", "Back / View"],
+		["Rewind  (Freeplay only, up to 10 seconds)", "Hold X  (Square)"],
 		["Back to the map select screen", "Start / Menu"],
 	],
 	"VR": [
@@ -64,9 +68,12 @@ const CONTROLS := {
 		["Steer", "Left thumbstick"],
 		["Grab the steering wheel and steer", "Grip  (hand on the rim)"],
 		["Handbrake", "A"],
-		["Reset car onto the road", "B"],
-		["Restart from the start line", "X  (left controller)"],
-		["Recenter view", "Y  /  stick click"],
+		["Reset car onto the road  (10 m back)", "B"],
+		["Shift up / down", "Grip on the gear lever, pull back / push forward"],
+		["Handbrake lever", "Grip on the handbrake, pull it up"],
+		["Rewind  (Freeplay only, up to 10 seconds)", "Hold X  (left controller)"],
+		["Restart from the start line", "Left stick click"],
+		["Recenter view", "Y  /  right stick click"],
 		["Back to the menu", "Menu button  (left controller)"],
 		["Click on the menu", "Point a controller, pull the trigger"],
 		["Scroll a list", "Thumbstick up / down"],
@@ -81,7 +88,11 @@ const CONTROLS := {
 		["Air time", "Hit crests fast (90+ km/h) - points for every jump"],
 		["Lose the combo", "Leaving the road or hitting a tree"],
 		["Cache points", "Each lap: lap score x time bonus (faster = more, x0.25 - x3)"],
-		["Endless Road points", "Paid out every kilometre the same way"],
+		["Graded races", "3 laps: Space (pad A, VR A) on the line starts a 3-2-1 countdown"],
+		["Grades", "S A B C D F for the whole race: half from speed, half from drift score per km"],
+		["Ghost gap", "After each lap: -seconds (green) ahead of your best race, +seconds (red) behind"],
+		["Deer  (Endless Road)", "They cross the road - a hit kicks the steering, dents the car and hurts the engine"],
+		["Endless Road points", "Paid out every kilometre: the score as it is (Freeplay)"],
 	],
 }
 
@@ -699,20 +710,45 @@ func build_menu(entries: Array, current: int) -> void:
 	map_list = VBoxContainer.new()
 	map_list.add_theme_constant_override("separation", 10)
 	v.add_child(map_list)
+	# the mode: Freeplay (no grades) or Graded (S-F grade every lap)
+	var mode_row := _row(map_list)
+	mode_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var mode_group := ButtonGroup.new()
+	for gm in [false, true]:
+		var mb := Button.new()
+		mb.text = "GRADED" if gm else "FREEPLAY"
+		mb.toggle_mode = true
+		mb.button_group = mode_group
+		mb.custom_minimum_size = Vector2(294, 44)
+		mb.add_theme_font_size_override("font_size", 20)
+		mb.add_theme_color_override("font_pressed_color", Color(0.6, 1.0, 0.6))
+		mb.button_pressed = (main_node.graded == gm) if main_node else gm
+		mb.tooltip_text = MODE_INFO[1 if gm else 0]
+		mb.pressed.connect(func(): _set_mode(gm))
+		mode_row.add_child(mb)
+	map_list.add_theme_constant_override("separation", 6)
+	map_btns.clear()
 	var first_btn: Button = null
 	for e in entries:
 		var idx: int = e["index"]
 		var b := Button.new()
-		var mark := "   (last played)" if idx == current else ""
-		b.text = "%s%s\n%s" % [String(e["name"]).to_upper(), mark, e["info"]]
-		b.custom_minimum_size = Vector2(600, 74)
+		b.custom_minimum_size = Vector2(600, 60)
 		b.add_theme_font_size_override("font_size", 21)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if idx == current:
 			b.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
-		map_list.add_child(b)
+		# each map is a row: its best-rank badge, then the button
+		var map_row := HBoxContainer.new()
+		map_row.add_theme_constant_override("separation", 8)
+		var badge := _make_rank_badge()
+		map_row.add_child(badge)
+		map_row.add_child(b)
+		map_list.add_child(map_row)
+		map_btns.append([b, e, map_row, badge])
 		if first_btn == null or idx == current:
 			first_btn = b
 		b.pressed.connect(func(): _show_biome_step(idx, e["name"]))
+	_refresh_mode()
 	var row := _row(v)
 	menu_vbox = v
 	menu_tools_row = row
@@ -798,6 +834,80 @@ func build_menu(entries: Array, current: int) -> void:
 	_layout()
 	if first_btn:
 		first_btn.grab_focus()
+
+# Freeplay / Graded on the start screen
+var map_btns := []   # [button, entry, row, rank badge]
+const MODE_INFO := ["Every map, to practise on: just drive, no grades, no time bonus and no ghost, rewind with X; drift score pays as it is",
+	"The lap maps: 3-lap races graded S to F on your time, against the ghost of your best race (no rewind)"]
+
+func _set_mode(on: bool) -> void:
+	if main_node:
+		main_node.graded = on
+		main_node.save_settings()
+	_refresh_mode()
+
+func _refresh_mode() -> void:
+	var gm: bool = main_node.graded if main_node else true
+	for mb in map_btns:
+		var b: Button = mb[0]
+		var e: Dictionary = mb[1]
+		var idx: int = e["index"]
+		var mark := "   (last played)" if idx == menu_current else ""
+		b.text = "%s%s\n%s" % [String(e["name"]).to_upper(), mark, e["info"]]
+		# Freeplay lists every map (the lap maps to practise on); Graded the lap maps
+		var endless := bool(e.get("endless", false))
+		(mb[2] as Control).visible = not (gm and endless)
+		(mb[3] as Control).visible = gm and not endless
+		if gm and not endless:
+			_set_rank_badge(mb[3], Profile.best_grade(idx), Profile.best_time(idx))
+	_layout()
+
+# Graded maps on the start screen: a badge with the best rank, in its colour,
+# and the best 3-lap race time under it
+func _make_rank_badge() -> PanelContainer:
+	var p := PanelContainer.new()
+	p.custom_minimum_size = Vector2(118, 60)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", -4)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.add_child(v)
+	var letter := Label.new()
+	letter.name = "Letter"
+	letter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	letter.add_theme_font_size_override("font_size", 32)
+	letter.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	letter.add_theme_constant_override("shadow_offset_y", 2)
+	v.add_child(letter)
+	var sub := Label.new()
+	sub.name = "Sub"
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_font_size_override("font_size", 12)
+	v.add_child(sub)
+	return p
+
+func _set_rank_badge(p: PanelContainer, grade: String, best_t: float) -> void:
+	var col: Color = GRADE_COLORS.get(grade, Color(0.55, 0.58, 0.55))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(col.darkened(0.7), 0.92)
+	sb.border_color = col
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(10)
+	if grade == "S":
+		sb.shadow_color = Color(col, 0.55)   # S glows
+		sb.shadow_size = 8
+	p.add_theme_stylebox_override("panel", sb)
+	var letter: Label = p.find_child("Letter", true, false)
+	var sub: Label = p.find_child("Sub", true, false)
+	letter.add_theme_color_override("font_color", col)
+	sub.add_theme_color_override("font_color", col.lerp(Color.WHITE, 0.45))
+	if grade == "":
+		letter.text = "-"
+		sub.text = "NO RANK YET"
+	else:
+		letter.text = grade
+		sub.text = "BEST  %s" % fmt_time(best_t) if best_t > 0.0 else "BEST RANK"
 
 # ---------------------------------------------------------------- start menu: cache + inventory
 var cache_panel: PanelContainer
@@ -1032,16 +1142,38 @@ func _fill_shop_panel(p: PanelContainer) -> void:
 			res.alignment = BoxContainer.ALIGNMENT_CENTER
 			res.add_theme_constant_override("separation", 12)
 			list.add_child(res)
-			res.add_child(_swatch(Profile.skin_color(cache_result), 34, Profile.skin_neon(cache_result)))
+			if Profile.is_car(cache_result):
+				res.add_child(_car_icon(cache_result, Vector2(90, 40)))
+			else:
+				res.add_child(_swatch(Profile.skin_color(cache_result), 34, Profile.skin_neon(cache_result)))
 			var rl := Label.new()
 			rl.text = "You got:  %s%s" % [Profile.item_name(cache_result), "   (duplicate)" if Profile.item_count(cache_result) > 1 else ""]
 			rl.add_theme_font_size_override("font_size", 24)
 			rl.add_theme_color_override("font_color", Color(0.6, 1.0, 0.6))
 			res.add_child(rl)
 			list.add_child(HSeparator.new())
-		if Profile.CACHES.is_empty():
-			_empty_note(list, "No caches yet - check back later.")
+		# tabs: Cars (Poly Cache) | Wraps (paint caches)
+		var ctabs := HBoxContainer.new()
+		ctabs.alignment = BoxContainer.ALIGNMENT_CENTER
+		ctabs.add_theme_constant_override("separation", 10)
+		list.add_child(ctabs)
+		for ti in 2:
+			var tb := Button.new()
+			tb.text = ["Cars", "Wraps"][ti]
+			tb.toggle_mode = true
+			tb.button_pressed = cache_tab == ti
+			tb.focus_mode = Control.FOCUS_NONE
+			tb.custom_minimum_size = Vector2(160, 40)
+			tb.add_theme_font_size_override("font_size", 20)
+			tb.pressed.connect(func():
+				cache_tab = ti
+				_fill_shop_panel(p))
+			ctabs.add_child(tb)
+		list.add_child(HSeparator.new())
+		var tab_id := "cars" if cache_tab == 0 else "wraps"
 		for c in Profile.CACHES:
+			if String(c.get("tab", "wraps")) != tab_id:
+				continue
 			var cid: String = c["id"]
 			var price := int(c["price"])
 			# a card: picture | name, price | Open
@@ -1108,11 +1240,25 @@ func _fill_shop_panel(p: PanelContainer) -> void:
 			tabs.add_child(tb)
 		list.add_child(HSeparator.new())
 		if inv_tab == 1:
-			# every car (all owned); the equipped one is what you drive next
+			# the built-in cars and every Poly Cache car you've won (best tier
+			# first); the equipped one is what you drive next
+			var car_ids := []
 			for cid in Profile.CARS.keys():
+				if Profile.owns_car(cid):
+					car_ids.append(String(cid))
+			car_ids.sort_custom(func(a, b): return Profile.skin_tier(a) > Profile.skin_tier(b))
+			for cid in car_ids:
 				var id: String = cid
 				var cd: Dictionary = Profile.CARS[id]
-				var r := _item_row(list, {"name": cd["name"], "info": cd["info"]}, "")
+				var tier := Profile.skin_tier(id)
+				var nm := String(cd["name"])
+				if tier >= 0:
+					nm = "%s   (%s tier)" % [nm, Profile.POLY_TIER_NAMES[tier]]
+				var r := _item_row(list, {"name": nm, "info": cd["info"]}, "x%d" % Profile.item_count(id) if tier >= 0 else "")
+				if tier >= 0:
+					(r.get_child(0) as Label).add_theme_color_override("font_color", (Profile.RARITY_COLORS[tier] as Color).lightened(0.15))
+					r.add_child(_car_icon(id, Vector2(80, 36)))
+					r.move_child(r.get_child(r.get_child_count() - 1), 0)
 				var b := Button.new()
 				var on: bool = Profile.equipped_car == id
 				b.text = "Driving" if on else "Drive"
@@ -1124,7 +1270,7 @@ func _fill_shop_panel(p: PanelContainer) -> void:
 					Profile.equip_car(id)
 					_fill_shop_panel(p))
 				r.add_child(b)
-			_empty_note(list, "Your car is used on the next map you drive. Skins paint any car.")
+			_empty_note(list, "Your car is used on the next map you drive. Skins paint any car.\nGet more cars from the Poly Cache (Caches > Cars).")
 			return
 		# sort: A-Z, Rarity (best first) or Crate (Basic, Neon, then the rest)
 		var sr := HBoxContainer.new()
@@ -1144,7 +1290,8 @@ func _fill_shop_panel(p: PanelContainer) -> void:
 		# every owned skin (Grey is always owned), sorted together
 		var owned := [Profile.STOCK_SKIN]
 		for id in Profile.inventory.keys():
-			owned.append(String(id))
+			if not Profile.is_car(String(id)):   # cars are on the Cars tab
+				owned.append(String(id))
 		owned.sort_custom(func(a, b): return _inv_less(a, b))
 		var ids := owned
 		var last_group := ""
@@ -1183,10 +1330,22 @@ func _fill_shop_panel(p: PanelContainer) -> void:
 
 var cache_result := ""
 var inv_tab := 0   # Inventory: 0 skins, 1 cars
+static var cache_tab := 0   # Caches: 0 cars (Poly Cache), 1 wraps (kept across map loads)
+
+# a Poly Cache car's side view, in its rarity colour
+func _car_icon(id: String, sz: Vector2) -> Control:
+	var ic = CarIcon.new()
+	ic.proc_id = String(Profile.CARS[id].get("proc", "kestrel"))
+	var tier := Profile.skin_tier(id)
+	ic.color = (Profile.RARITY_COLORS[maxi(tier, 0)] as Color).lightened(0.3)
+	ic.custom_minimum_size = sz
+	return ic
 static var inv_sort := 1   # Inventory skins: 0 A-Z, 1 rarity, 2 crate (kept across map loads)
 
 # which crate a skin comes from, for the Crate sort's headings
 func _crate_group(id: String) -> String:
+	if Profile.item_tier("poly", id) >= 0:
+		return "Poly Cache"
 	if Profile.item_tier("basic", id) >= 0:
 		return "Basic Cache"
 	if Profile.item_tier("neon", id) >= 0:
@@ -1616,6 +1775,10 @@ func setup(p_car, p_track) -> void:
 	car.drift_failed.connect(_on_failed)
 	car.lap_completed.connect(_on_lap)
 	car.points_earned.connect(_on_points)
+	race = car.get_parent().get("race")   # main.gd: the Graded 3-lap race, or null
+	if race:
+		race.countdown_tick.connect(_on_countdown)
+		race.lap_split.connect(_on_split)
 	car.air_landed.connect(func(t, pts): _flash("AIR  %.1fs   +%d" % [t, pts], Color(0.5, 0.9, 1.0)))
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -1643,6 +1806,21 @@ func setup(p_car, p_track) -> void:
 	points_lbl = _mk_label(26, Vector2(0, 228), HORIZONTAL_ALIGNMENT_CENTER)
 	points_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
 	points_lbl.visible = false
+	# Graded race: ahead / behind the ghost after each lap, under the lap message
+	gap_lbl = _mk_label(40, Vector2(0, 272), HORIZONTAL_ALIGNMENT_CENTER)
+	gap_lbl.visible = false
+	# Graded race: "press Space" on the line, then the big 3-2-1-GO
+	start_lbl = _mk_label(36, Vector2(0, 0), HORIZONTAL_ALIGNMENT_CENTER)
+	start_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35))
+	start_lbl.visible = false
+	count_lbl = _mk_label(170, Vector2(0, 0), HORIZONTAL_ALIGNMENT_CENTER)
+	count_lbl.add_theme_constant_override("shadow_offset_x", 4)
+	count_lbl.add_theme_constant_override("shadow_offset_y", 4)
+	count_lbl.visible = false
+	# hold X: rewinding
+	rewind_lbl = _mk_label(34, Vector2(0, 400), HORIZONTAL_ALIGNMENT_CENTER)
+	rewind_lbl.add_theme_color_override("font_color", Color(0.55, 0.8, 1.0))
+	rewind_lbl.visible = false
 	help_lbl = _mk_label(18, Vector2(24, 92))
 	help_lbl.text = "Menu button: back to the menu     Y: recenter" if vr_mode else "F1  Controls     F2  Settings"
 	# frame rate / frame time / ping readout
@@ -1720,10 +1898,17 @@ func _layout() -> void:
 		gear_lbl.position = Vector2(vs.x - 340, vs.y - 205)
 		gear_lbl.size = Vector2(300, 50)
 		tach.position = Vector2(vs.x - 340, vs.y - 70)
-		for l in [drift_lbl, combo_lbl, msg_lbl, points_lbl]:
+		for l in [drift_lbl, combo_lbl, msg_lbl, points_lbl, gap_lbl, rewind_lbl, start_lbl]:
 			l.position.x = 0
 			l.size = Vector2(vs.x, 60)
+		start_lbl.position.y = vs.y * 0.62
+		count_lbl.position = Vector2(0, vs.y * 0.3 - 100)
+		count_lbl.size = Vector2(vs.x, 200)
+		count_lbl.pivot_offset = count_lbl.size * 0.5
 		minimap.position = Vector2(vs.x - 254, 24)
+	if results_panel:
+		results_panel.reset_size()
+		results_panel.position = (vs - results_panel.size) * 0.5
 	if menu:
 		menu.reset_size()
 		menu.position = (vs - menu.size) * 0.5
@@ -1755,6 +1940,8 @@ func _on_failed() -> void:
 	_flash("DRIFT LOST", Color(1.0, 0.25, 0.2))
 
 func _on_lap(t: float, best: float) -> void:
+	if race:
+		return   # a race shows its own lap message (_on_split)
 	_flash("LAP  %s   BEST %s" % [fmt_time(t), fmt_time(best)], Color(0.6, 1.0, 0.6))
 
 # lap paid out: shown under the lap time message
@@ -1765,8 +1952,163 @@ func _on_points(lap_score: int, mult: float, pts: int) -> void:
 	if points_lbl == null:
 		return
 	var what := "KM" if track.endless else "LAP"
-	points_lbl.text = "%s SCORE %d  x%.2f time bonus  =  +%d POINTS" % [what, lap_score, mult, pts]
+	if car.graded:
+		points_lbl.text = "%s SCORE %d  x%.2f time bonus  =  +%d POINTS" % [what, lap_score, mult, pts]
+	else:
+		points_lbl.text = "%s SCORE %d  =  +%d POINTS" % [what, lap_score, pts]
 	points_timer = 4.0
+
+# ---------------------------------------------------------------- Graded race (race.gd)
+var race
+var gap_lbl: Label
+var gap_timer := 0.0
+var start_lbl: Label
+var count_lbl: Label
+var count_timer := 0.0
+var rewind_lbl: Label
+const GRADE_COLORS := {"S": Color(1.0, 0.82, 0.2), "A": Color(0.45, 1.0, 0.45), "B": Color(0.45, 0.85, 1.0),
+	"C": Color(0.85, 0.85, 0.85), "D": Color(1.0, 0.6, 0.3), "F": Color(1.0, 0.3, 0.25)}
+const COUNT_COLORS := [Color(0.45, 1.0, 0.45), Color(1.0, 0.85, 0.3), Color(1.0, 0.6, 0.25), Color(1.0, 0.3, 0.25)]
+
+# 3, 2, 1 (n) then GO (0): each one pops in big and shrinks a little
+func _on_countdown(n: int) -> void:
+	count_lbl.text = "GO!" if n == 0 else str(n)
+	count_lbl.add_theme_color_override("font_color", COUNT_COLORS[clampi(n, 0, 3)])
+	count_lbl.visible = true
+	count_timer = 1.0
+	count_lbl.scale = Vector2(1.5, 1.5)
+	count_lbl.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_property(count_lbl, "scale", Vector2.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+# end of a lap: its time, and the gap to the ghost at the same point of its race
+func _on_split(lap: int, lap_t: float, _race_t: float, gap: float, has_gap: bool) -> void:
+	_flash("LAP %d / %d   %s" % [lap, race.LAPS, fmt_time(lap_t)], Color(0.6, 1.0, 0.6))
+	msg_timer = 4.0
+	if has_gap:
+		var ahead := gap <= 0.0
+		gap_lbl.text = "%s%.2f" % ["-" if ahead else "+", absf(gap)]
+		gap_lbl.add_theme_color_override("font_color", Color(0.4, 1.0, 0.45) if ahead else Color(1.0, 0.35, 0.3))
+		gap_timer = 4.0
+	# no ghost yet (first race on this map): no gap to show
+
+# ---------------------------------------------------------------- race results
+var results_panel: PanelContainer
+var results_blur: ColorRect
+var results_timer_lbl: Label
+
+# the race is over: the view blurs out and the results come up in the middle
+func show_results(s: Dictionary) -> void:
+	for l in [drift_lbl, combo_lbl, msg_lbl, points_lbl, gap_lbl, start_lbl, count_lbl, rewind_lbl]:
+		l.visible = false
+	msg_timer = 0.0
+	gap_timer = 0.0
+	count_timer = 0.0
+	results_blur = ColorRect.new()
+	results_blur.set_anchors_preset(Control.PRESET_FULL_RECT)
+	results_blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	if vr_mode:
+		results_blur.color = Color(0, 0, 0, 0.0)   # a VR screen can't see the world behind it: just darken
+		create_tween().tween_property(results_blur, "color:a", 0.7, 0.8)
+	else:
+		var sh := Shader.new()
+		sh.code = """
+shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap;
+uniform float amount : hint_range(0.0, 1.0) = 0.0;
+void fragment() {
+	vec3 sharp = textureLod(screen_tex, SCREEN_UV, 0.0).rgb;
+	vec2 px = SCREEN_PIXEL_SIZE * 6.0;
+	float lod = 3.4 * amount;
+	vec3 c = textureLod(screen_tex, SCREEN_UV, lod).rgb * 0.4;
+	c += textureLod(screen_tex, SCREEN_UV + vec2(px.x, 0.0), lod + 0.4).rgb * 0.15;
+	c += textureLod(screen_tex, SCREEN_UV - vec2(px.x, 0.0), lod + 0.4).rgb * 0.15;
+	c += textureLod(screen_tex, SCREEN_UV + vec2(0.0, px.y), lod + 0.4).rgb * 0.15;
+	c += textureLod(screen_tex, SCREEN_UV - vec2(0.0, px.y), lod + 0.4).rgb * 0.15;
+	COLOR = vec4(mix(sharp, c * 0.6, amount), 1.0);
+}
+"""
+		var m := ShaderMaterial.new()
+		m.shader = sh
+		results_blur.material = m
+		m.set_shader_parameter("amount", 0.0)
+		create_tween().tween_method(func(x: float): m.set_shader_parameter("amount", x), 0.0, 1.0, 1.0).set_trans(Tween.TRANS_SINE)
+	add_child(results_blur)
+	# the panel
+	results_panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.04, 0.05, 0.05, 0.82)
+	var gcol: Color = GRADE_COLORS.get(s["grade"], Color.WHITE)
+	sb.border_color = gcol
+	sb.set_border_width_all(3)
+	sb.set_corner_radius_all(14)
+	sb.set_content_margin_all(28)
+	results_panel.add_theme_stylebox_override("panel", sb)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	results_panel.add_child(v)
+	_res_line(v, "RACE COMPLETE", 30, Color(1.0, 0.85, 0.35))
+	_res_line(v, "%s" % s["grade"], 120, gcol)
+	var og := String(s["old_grade"])
+	if og == "" or Profile.GRADE_ORDER.find(s["grade"]) < Profile.GRADE_ORDER.find(og):
+		_res_line(v, "NEW BEST RANK!", 22, gcol)
+	elif og != "":
+		_res_line(v, "best rank on this map: %s" % og, 18, Color(0.75, 0.78, 0.75))
+	_res_line(v, fmt_time(s["total"]), 46, Color.WHITE)
+	var ob: float = s["old_best"]
+	if ob <= 0.0:
+		_res_line(v, "FIRST RACE ON THIS MAP  -  YOUR GHOST IS SET", 20, Color(0.55, 0.85, 1.0))
+	elif s["new_best"]:
+		_res_line(v, "NEW RECORD!   %.2f s faster than your best" % (ob - float(s["total"])), 20, Color(0.4, 1.0, 0.45))
+	else:
+		_res_line(v, "+%.2f s behind your best (%s)" % [float(s["total"]) - ob, fmt_time(ob)], 20, Color(1.0, 0.45, 0.35))
+	v.add_child(HSeparator.new())
+	var laps: Array = s["laps"]
+	for i in laps.size():
+		var best_one: bool = is_equal_approx(float(laps[i]), float(s["best_lap"]))
+		_res_row(v, "LAP %d" % (i + 1), fmt_time(laps[i]) + ("   BEST" if best_one else ""), Color(0.6, 1.0, 0.6) if best_one else Color.WHITE)
+	v.add_child(HSeparator.new())
+	_res_row(v, "DRIFT SCORE", "%d" % s["score"], Color(1.0, 0.75, 0.2))
+	_res_row(v, "BEST COMBO", "%d" % s["combo"], Color(1.0, 0.75, 0.2))
+	_res_row(v, "TOP SPEED", "%d km/h" % int(s["top_kmh"]), Color.WHITE)
+	_res_row(v, "POINTS EARNED", "+%d" % s["points"], Color(1.0, 0.85, 0.35))
+	v.add_child(HSeparator.new())
+	results_timer_lbl = _res_line(v, "", 18, Color(0.75, 0.78, 0.75))
+	results_panel.modulate.a = 0.0
+	add_child(results_panel)
+	var tw := create_tween()
+	tw.tween_interval(0.6)
+	tw.tween_property(results_panel, "modulate:a", 1.0, 0.5)
+	_layout()
+
+func _res_line(v: VBoxContainer, text: String, size: int, col: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", col)
+	l.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	l.add_theme_constant_override("shadow_offset_y", 2)
+	v.add_child(l)
+	return l
+
+func _res_row(v: VBoxContainer, left: String, right: String, col: Color) -> void:
+	var h := HBoxContainer.new()
+	var a := Label.new()
+	a.text = left
+	a.add_theme_font_size_override("font_size", 22)
+	a.add_theme_color_override("font_color", Color(0.75, 0.78, 0.75))
+	a.custom_minimum_size = Vector2(240, 0)
+	h.add_child(a)
+	var b := Label.new()
+	b.text = right
+	b.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	b.custom_minimum_size = Vector2(220, 0)
+	b.add_theme_font_size_override("font_size", 22)
+	b.add_theme_color_override("font_color", col)
+	h.add_child(b)
+	v.add_child(h)
 
 static func fmt_time(t: float) -> String:
 	var m := int(t / 60.0)
@@ -1806,10 +2148,32 @@ func _process(delta: float) -> void:
 	score_lbl.text = "SCORE  %d     BEST COMBO  %d     POINTS  %d" % [car.total_score, car.best_combo, Profile.points]
 	points_timer -= delta
 	points_lbl.visible = points_timer > 0.0
+	rewind_lbl.visible = car.rewinding
+	if car.rewinding:
+		rewind_lbl.text = "<<  REWIND   %.1f s" % car.rewind_seconds_left()
+	if race:
+		gap_timer -= delta
+		gap_lbl.visible = gap_timer > 0.0 and results_panel == null
+		count_timer -= delta
+		count_lbl.visible = count_timer > 0.0 and results_panel == null
+		if count_lbl.visible and count_lbl.text == "GO!":
+			count_lbl.modulate.a = clampf(count_timer * 2.0, 0.0, 1.0)
+		start_lbl.visible = race.state == race.State.WAITING
+		if start_lbl.visible:
+			start_lbl.text = ("Press A to start the race" if vr_mode else "Press SPACE to start the race") + "   -   %d laps" % race.LAPS
+		if results_timer_lbl and main_node:
+			results_timer_lbl.text = "Back to the menu in %d   -   %s to continue" % [ceili(maxf(main_node.results_left, 0.0)), "A" if vr_mode else "Space / Enter"]
 	if track.endless:
 		lap_lbl.text = "ENDLESS ROAD   %.2f km" % (car.odometer / 1000.0)
+	elif race:
+		lap_lbl.text = "LAP %d/%d   RACE %s   LAP %s   BEST LAP %s" % [race.lap_number(), race.LAPS, fmt_time(race.clock() if race.state != race.State.FINISHED else race.total),
+			fmt_time(car.lap_time), fmt_time(car.best_lap) if car.best_lap > 0 else "--"]
 	else:
 		lap_lbl.text = "LAP %d   %s   BEST %s" % [car.laps + 1, fmt_time(car.lap_time), fmt_time(car.best_lap) if car.best_lap > 0 else "--"]
+	lap_lbl.text += "      %s" % ("GRADED" if car.graded else "FREEPLAY")
+	var gh = main_node.ghost if main_node and "ghost" in main_node else null
+	if gh and gh.best_time > 0.0:
+		lap_lbl.text += "   GHOST %s" % fmt_time(gh.best_time)
 	if envc:
 		lap_lbl.text += "      %s  %s" % [envc.clock_text(), envc.WEATHERS[envc.weather]]
 	msg_timer -= delta

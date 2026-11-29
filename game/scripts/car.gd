@@ -4,6 +4,7 @@ extends Node3D
 
 const CarModel = preload("res://scripts/car_model.gd")
 const CarModelExt = preload("res://scripts/car_model_ext.gd")
+const CarModelProc = preload("res://scripts/car_model_proc.gd")
 var car_def := {}   # which car (profile.gd CARS entry); set before setup()
 const CrashAudio = preload("res://scripts/crash_audio.gd")
 const SmokeFx = preload("res://scripts/smoke_fx.gd")
@@ -183,8 +184,127 @@ func time_mult(t: float, length: float) -> float:
 func _pay_lap(t: float, length: float) -> void:
 	var lap_score := total_score - lap_score_start
 	lap_score_start = total_score
-	var m := time_mult(t, length)
+	rewind_clear()   # a finished lap (or km) can't be rewound into
+	# Freeplay: no grades and no time bonus, the drift score pays as it is
+	var m := time_mult(t, length) if graded else 1.0
 	points_earned.emit(lap_score, m, int(round(lap_score * m)))
+
+# ---------------------------------------------------------------- grades (Graded mode)
+# Each 3-lap race (race.gd) gets a grade from its time alone, as an average
+# speed so long and short maps grade the same: 45 km/h or less = 0 points,
+# GRADE_FAST_KMH or more = 100. S 85+, A 70+, B 55+, C 40+, D 25+, F below.
+var graded := true                # false = Freeplay (set by main from the menu choice)
+const GRADE_SLOW_KMH := 45.0
+const GRADE_FAST_KMH := 105.0
+const GRADES := [["S", 85.0], ["A", 70.0], ["B", 55.0], ["C", 40.0], ["D", 25.0]]
+
+static func grade_points(t: float, length: float, _score: int = 0) -> float:
+	if t <= 0.0 or length <= 0.0:
+		return 0.0
+	var kmh := length / t * 3.6
+	return clampf((kmh - GRADE_SLOW_KMH) / (GRADE_FAST_KMH - GRADE_SLOW_KMH), 0.0, 1.0) * 100.0
+
+static func grade_for(t: float, length: float, score: int = 0) -> String:
+	var p := grade_points(t, length, score)
+	for g in GRADES:
+		if p >= float(g[1]):
+			return g[0]
+	return "F"
+
+# ---------------------------------------------------------------- rewind (hold X)
+# The last REWIND_SECONDS of driving are recorded every physics tick. Holding X
+# plays them backwards (at 2x) and the car carries on from wherever you let go.
+# The lap timer is not rewound (rewinding costs you the time you spend on it),
+# but the score is: drifts banked after that moment are taken back. Body damage
+# stays. History is wiped at the end of each lap / km and on a reset.
+const REWIND_SECONDS := 10.0
+const REWIND_SPEED := 2
+var rewinding := false        # set by main while X is held
+var rewind_hist: Array = []   # snapshots, oldest first
+
+func rewind_clear() -> void:
+	rewind_hist.clear()
+
+func rewind_seconds_left() -> float:
+	return rewind_hist.size() / float(Engine.physics_ticks_per_second)
+
+func _rewind_snap() -> Dictionary:
+	return {
+		"pos": global_position, "yaw": yaw, "vel": vel, "yaw_rate": yaw_rate, "steer": steer,
+		"spin": spin, "gear": gear, "rpm": rpm, "vy": vy, "pitch": pitch, "roll": roll,
+		"pitch_rate": pitch_rate, "roll_rate": roll_rate, "comp": wheel_comp.duplicate(),
+		"grounded": grounded, "air_time": air_time, "rigid": rigid, "rb_basis": rb_basis,
+		"rb_w": rb_w, "rb_v": rb_v, "rb_cg": rb_cg, "track_idx": track_idx,
+		"passed_half": passed_half, "odometer": odometer, "speed": speed,
+		"total_score": total_score, "drift_points": drift_points, "drift_time": drift_time,
+		"drift_idle": drift_idle, "drift_mult": drift_mult, "body_slip": body_slip,
+	}
+
+func _rewind_record() -> void:
+	rewind_hist.append(_rewind_snap())
+	var cap := int(REWIND_SECONDS * Engine.physics_ticks_per_second)
+	while rewind_hist.size() > cap:
+		rewind_hist.pop_front()
+
+func _rewind_step(delta: float) -> void:
+	var s: Dictionary
+	for i in REWIND_SPEED:
+		if rewind_hist.size() <= 1:
+			break
+		rewind_hist.pop_back()
+	if rewind_hist.is_empty():
+		return
+	s = rewind_hist[rewind_hist.size() - 1]
+	global_position = s["pos"]
+	yaw = s["yaw"]
+	vel = s["vel"]
+	yaw_rate = s["yaw_rate"]
+	steer = s["steer"]
+	spin = s["spin"]
+	gear = s["gear"]
+	rpm = s["rpm"]
+	vy = s["vy"]
+	pitch = s["pitch"]
+	roll = s["roll"]
+	pitch_rate = s["pitch_rate"]
+	roll_rate = s["roll_rate"]
+	wheel_comp = (s["comp"] as Array).duplicate()
+	grounded = s["grounded"]
+	air_time = s["air_time"]
+	rigid = s["rigid"]
+	rb_basis = s["rb_basis"]
+	rb_w = s["rb_w"]
+	rb_v = s["rb_v"]
+	rb_cg = s["rb_cg"]
+	track_idx = s["track_idx"]
+	passed_half = s["passed_half"]
+	odometer = s["odometer"]
+	speed = s["speed"]
+	total_score = s["total_score"]
+	drift_points = s["drift_points"]
+	drift_time = s["drift_time"]
+	drift_idle = s["drift_idle"]
+	drift_mult = s["drift_mult"]
+	body_slip = s["body_slip"]
+	wheel_gh = [NAN, NAN, NAN, NAN]
+	hull_imp.fill(0.0)
+	flipped_time = 0.0
+	scrape_level = 0.0
+	# the car and its wheels where they were (no physics while rewinding)
+	basis = _body_basis()
+	var offs := []
+	for i in 4:
+		offs.append(clampf(wheel_comp[i] - c0[i], -c0[i], BUMP_TRAVEL + 0.08))
+	model.update_visuals(steer, 0.0, 0.0, 0.0, 0.0, delta, offs)
+	model.set_brake(false)
+	if clock_on:
+		lap_time += delta   # the clock keeps running
+	if track.endless:
+		stage_time += delta
+	for p in smoke:
+		p.emitting = false
+	skid_last = [Vector3.INF, Vector3.INF]
+	rear_slide = 0.0
 
 # --- effects
 var smoke: Array[GPUParticles3D] = []
@@ -196,24 +316,32 @@ var skid_last := [Vector3.INF, Vector3.INF]
 func setup(p_track, p_forest, fx_parent: Node3D) -> void:
 	track = p_track
 	forest = p_forest
-	if String(car_def.get("model", "")) != "":
-		model = CarModelExt.new()   # a downloaded car (same physics, its own look)
-		model.def = car_def
-	else:
-		model = CarModel.new()
+	model = CarModelProc.create(car_def)   # 350Z, downloaded body kit, or a Poly Cache car
 	add_child(model)
 	model.build()
+	if model.levers:
+		model.levers.car = self
 	_build_effects(fx_parent)
 	crash_audio = CrashAudio.new()
 	crash_audio.name = "CrashAudio"
 	add_child(crash_audio)
 	crash_audio.setup(self)
-	reset_to(0)
+	reset_to_start()
 
 var steer_k := 1.0         # steering lock multiplier
 var front_k := 1.0         # front tyre grip multiplier
 
-func reset_to(idx: int) -> void:
+# The start spot. Lap maps: START_BACK metres behind the start/finish line, so
+# the race starts by crossing it (that first crossing doesn't count as a lap:
+# a lap needs the halfway point first). Endless Road has no road behind its
+# first point, so it starts just ahead of it.
+const START_BACK := 8.0
+const RESET_BACK := 10.0   # R: this far back along the road from where you are
+
+func reset_to_start() -> void:
+	reset_to(0, 8.0 if track.endless else -START_BACK)
+
+func reset_to(idx: int, ahead := 0.0) -> void:
 	var p: Vector3 = track.pts[idx]
 	var t: Vector3 = track.tans[idx]
 	yaw = atan2(-t.x, -t.z)
@@ -222,7 +350,7 @@ func reset_to(idx: int) -> void:
 	steer = 0.0
 	spin = 0.0
 	gear = 1
-	global_position = Vector3(p.x, p.y + 0.05, p.z) + t * 8.0
+	global_position = Vector3(p.x, p.y + 0.05, p.z) + t * ahead
 	global_position.y = track.ground_h(global_position.x, global_position.z) + 0.05
 	var sf := MASS * G * B / WB * 0.5
 	var sr := MASS * G * A / WB * 0.5
@@ -242,10 +370,12 @@ func reset_to(idx: int) -> void:
 	rb_w = Vector3.ZERO
 	track_idx = track.nearest_index(global_position, -1)
 	_cancel_drift(false)
+	deer_wobble = 0.0
+	rewind_clear()
 
 # Backspace: back to the start line with a fresh lap timer (best lap is kept)
 func restart() -> void:
-	reset_to(0)
+	reset_to_start()
 	lap_time = 0.0
 	laps = 0
 	passed_half = false
@@ -257,13 +387,33 @@ func restart() -> void:
 	model.repair()   # Backspace also fixes all body damage
 	repair_mech()
 
+# R: back on the road, RESET_BACK metres behind where you are (facing the way
+# the road goes). Near the start, before you've got going, it's the start spot:
+# R never puts you behind it.
 func reset_on_track() -> void:
-	reset_to(track.nearest_index(global_position, track_idx))
+	var cnt: int = track.pts.size()
+	var idx: int = track.nearest_index(global_position, track_idx)
+	var step: float = track.total_len / cnt if not track.endless else track.STEP
+	var back := int(ceil(RESET_BACK / step))
+	if track.endless:
+		if idx - back <= 0:
+			reset_to_start()
+		else:
+			reset_to(idx - back)
+		return
+	# lap maps, first lap before halfway: how far past the start spot are we?
+	if laps == 0 and not passed_half:
+		var s0: int = track.nearest_index(track.pts[0] - track.tans[0] * START_BACK, -1)
+		var prog := idx - s0 if idx >= s0 else idx + cnt - s0
+		if prog > cnt / 2 or prog - back <= 0:   # behind the start spot, or within RESET_BACK of it
+			reset_to_start()
+			return
+	reset_to(posmod(idx - back, cnt))
 
 # Endless Road Backspace: fix everything and put the car back on the road right
 # where it is - the distance, score and run carry on
 func repair_here() -> void:
-	reset_on_track()
+	reset_to(track.nearest_index(global_position, track_idx))
 	skid_last = [Vector3.INF, Vector3.INF]
 	model.repair()
 	repair_mech()
@@ -491,8 +641,66 @@ func repair_mech() -> void:
 
 func _physics_process(delta: float) -> void:
 	var t_start := Time.get_ticks_usec()
+	if frozen:
+		_hold_still(delta)
+		return
+	if rewinding and rewind_hist.size() > 1:
+		_rewind_step(delta)
+		prof_ms = (Time.get_ticks_usec() - t_start) / 1000.0
+		return
 	_physics_tick(delta)
+	_rewind_record()
 	prof_ms = (Time.get_ticks_usec() - t_start) / 1000.0
+
+# Graded races (race.gd): parked on the line until the countdown says GO, and
+# the clock stops once the race is over
+var frozen := false
+var clock_on := true
+
+func _hold_still(delta: float) -> void:
+	vel = Vector3.ZERO
+	yaw_rate = 0.0
+	speed = 0.0
+	spin = 0.0
+	rpm = move_toward(rpm, IDLE + in_throttle * 5200.0, delta * 9000.0)   # rev it on the line
+	wheel_comp = c0.duplicate()
+	basis = _body_basis()
+	model.update_visuals(0.0, 0.0, 0.0, 0.0, 0.0, delta, [0.0, 0.0, 0.0, 0.0])
+	model.set_brake(true)
+	for p in smoke:
+		p.emitting = false
+
+# Endless Road deer (deer.gd): hit one at closing speed vn (m/s). It weighs a
+# tenth of the car, so it takes a little speed off, dents the body where it hit
+# and can damage the car like a light crash.
+const DEER_MASS := 140.0
+const DEER_WOBBLE_TIME := 1.6     # seconds the steering is unsettled after a hit
+var deer_wobble := 0.0            # seconds left
+var deer_wobble_amp := 0.0        # rad of front-wheel kick at the start
+var deer_wobble_ph := 0.0
+func hit_animal(wp: Vector3, dir: Vector3, vn: float) -> void:
+	# a bit of lost control: the harder the hit, the bigger the kick (up to ~17 deg)
+	if vn > 3.0:
+		deer_wobble = DEER_WOBBLE_TIME
+		deer_wobble_amp = clampf(vn / 100.0, 0.05, 0.3)
+		deer_wobble_ph = PI * 0.5 if randf() < 0.5 else -PI * 0.5   # first kick left or right
+	var dv := dir * vn * DEER_MASS / (MASS + DEER_MASS) * 1.5
+	if rigid:
+		rb_v -= dv
+	else:
+		vel -= dv
+	_crash_feel(-dv * 0.6, vn * 0.7, "tree")
+	if vn > 6.0:
+		_cancel_drift(true)
+	# (Settings > Car damage) a soft, wide dent in the nose - an animal doesn't
+	# crush the frame like a tree - and a knock to the engine that grows with
+	# speed: from about 30 km/h, up to half-wrecked (it runs hot) at 110+
+	if vn > 3.0 and model.damage_enabled:
+		model.add_dent(wp, -dir, Vector3.UP, 4.0, 0.55, clampf((vn - 3.0) * 0.006, 0.0, 0.15))
+		last_hit_v = max(last_hit_v, vn * 0.3)
+		if mech_on and mech_engine:
+			engine_dmg = max(engine_dmg, clampf((vn - 8.0) / 44.0, 0.0, 0.5))
+			mech_dirty = true
 
 func _physics_tick(delta: float) -> void:
 	var sub := 4
@@ -940,6 +1148,15 @@ func _step(dt: float) -> void:
 	var srate := (9.0 if in_analog else 4.0) * lerpf(0.8, 1.3, clampf(steer_k - 0.6, 0.0, 1.0))
 	if wheel_hold:
 		srate = 8.0   # the steering rack takes a moment to follow, like a real car
+	# just hit a deer: the wheel kicks and shimmies and your input only half
+	# gets through, easing back to normal over DEER_WOBBLE_TIME
+	if deer_wobble > 0.0:
+		deer_wobble = maxf(deer_wobble - dt, 0.0)
+		var wk := deer_wobble / DEER_WOBBLE_TIME
+		deer_wobble_ph += dt * 11.0
+		target *= lerpf(1.0, 0.45, wk)
+		target += deer_wobble_amp * wk * sin(deer_wobble_ph)
+		srate *= lerpf(1.0, 2.2, wk)   # the kick is quick
 	steer = move_toward(steer, target + steer_bias, srate * dt)
 
 	# ---- surface
@@ -1209,7 +1426,8 @@ func _post_step(delta: float) -> void:
 			stage_time = 0.0
 	elif track_idx > cnt * 0.45 and track_idx < cnt * 0.55:
 		passed_half = true
-	lap_time += delta
+	if clock_on:
+		lap_time += delta
 	if not track.endless and prev > cnt * 0.9 and track_idx < cnt * 0.1 and passed_half:
 		laps += 1
 		last_lap = lap_time

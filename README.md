@@ -15,13 +15,74 @@ points and inventory are kept.
 ## Points, Caches, skins and Inventory
 At the end of every lap, the score you earned in that lap (drifts and jumps) is multiplied by a **time bonus**
 and added to your **points**. The bonus is par time ÷ your lap time, between ×0.25 and ×3. Par is the lap length
-driven at 75 km/h (`PAR_SPEED` in `car.gd`). Endless Road pays out the same way every kilometre. Spend points in
+driven at 75 km/h (`PAR_SPEED` in `car.gd`). Freeplay pays at ×1 (Endless Road every kilometre). Spend points in
 **Caches** on the start screen. The **Basic Cache** costs 100 points and gives one random solid-colour car skin
 (10 colours, equal odds; duplicates stack). Skins go into your **Inventory**, where **Equip** puts one on your car.
 The stock gloss black is always there. Skins and caches are defined in `SKINS` and `CACHES` in
 `game/scripts/profile.gd`.
 
-**Saves:** points, skins and the equipped colour are saved in `user://profile.cfg` (on Windows
+The Caches screen has two tabs: **Cars** and **Wraps** (the paint caches: Basic and Neon).
+The **Poly Cache** (Cars tab, 10,000 points) gives one of 7 original cars, by tier:
+
+| Tier | Chance | Cars (each half of the tier's chance) |
+|---|---|---|
+| S | 2% | Bane (muscle car with a bonnet scoop), Pique (late-70s wedge coupe with pop-up headlamps that flip up when the lights are on) |
+| A | 8% | Razorback (long-tail endurance racer with racing stripes and louvred rear glass), Fenrir (supercar with twin fins) |
+| B | 30% | Kestrel (boxy late-80s hot hatch with fog lamps, black flares and white mesh wheels), Stiletto (curvy little mid-engine classic with flying-buttress sails and spinner wheels) |
+| D | 60% | Boxius (boxy off-roader) |
+
+A car you win shows up in Inventory > Cars (with its tier colour) and can be driven from there; duplicates
+stack. They drive with the same physics as the other cars, take any skin, and dent and break like them.
+The odds are `POLY_TIERS` in `profile.gd`; the designs are `SPECS` in `car_model_proc.gd`. Dev aids:
+`--carlineup` pictures all 8 (`--lineup-lights` with the lights on, `--topdown=<n>` adds top, side, rear, wheel and window close-up shots of car n), and with `--profile=<test file>`, `--cachepanel`, `--polyroll` and `--invcars`
+(plus `--menushot=<png>`) picture the screens.
+
+## Freeplay and Graded
+The start screen has two tabs above the map list. **Freeplay** lists every map: Endless Road, plus the three lap
+maps (Greenwood Circuit, Switchback Ridge and Compass Raceway) to practise on. **Graded** lists the three lap maps
+as races. The tab you were last on is saved (picking Endless Road always means Freeplay), and the HUD shows which
+mode you're in. Online, each player drives the host's map in their own saved mode. (`ENDLESS_MAP` in `main.gd`.)
+- **Graded:** each map is a **3-lap race**. The car starts 8 m behind the start/finish line (crossing it at the start
+  doesn't count as a lap) and waits there until you press **Space** (gamepad A, VR A),
+  then a **3-2-1-GO** countdown starts the clock (you can rev the engine on the line). After each lap the HUD shows
+  the lap time and your gap to your best race at that point: **-1.23 in green** if you are ahead, **+1.23 in red** if behind (nothing on your first race on a map, when there is no ghost yet). After lap 3
+  the screen blurs and the results come up: grade, race time, record or gap to your best, each lap (best one
+  highlighted), drift score, best combo, top speed and points earned. Then it goes back to the main menu after
+  12 seconds (Space / Enter goes sooner). Backspace during a race puts you back on the line for a new start.
+  The whole race gets one grade from **S** to **F**, from your time alone (as an average speed, so every map
+  grades the same way): 45 km/h or less is 0 out of 100 and 105 km/h or more is 100. S is 85+ (96 km/h), A 70+
+  (87 km/h), B 55+ (78 km/h), C 40+ (69 km/h), D 25+ (60 km/h), and anything less is F. Each map remembers its best
+  grade and best race time, shown on the start screen as a colour-coded badge next to the map (gold S, green A,
+  blue B, grey C, orange D, red F; an S badge glows). Points still pay out each lap with the time bonus described
+  above. The code is `race.gd`; the thresholds are `GRADE_SLOW_KMH`, `GRADE_FAST_KMH` and
+  `GRADES` in `car.gd`. `--racetest` runs a scripted race (add `--keepghost` on a second run to race the first).
+- **Freeplay** (every map): no grades, no time bonus and no ghost, and you can rewind. Each lap (or kilometre on
+  Endless Road) pays its drift score as it is (×1).
+
+**Ghost car (Graded only):** your fastest 3-lap race on each map is replayed as a see-through pale blue car
+that leaves the line with you at GO and drives all three laps. You drive straight through it. It fades out when
+it's right next to the camera, so it doesn't fill your view in cockpit view or VR. When you finish a race faster
+than the ghost, that race becomes the new ghost. Its lap times are what the ahead / behind gaps compare against.
+Ghosts are saved per map in `user://ghosts/`, so they're still there next time. A ghost recorded before a map's
+road shape changed, or a one-lap ghost from before races were 3 laps, is thrown away. The code is `ghost.gd`
+(the race test uses `user://ghosts_test/`).
+
+**Deer (Endless Road):** every 7-16 seconds a deer may walk out of the trees and across the road ahead, and
+some stop in the middle of the road for a moment. Hit one and it's thrown forward and up into the air, harder
+the faster you were going (at 90 km/h it flies about 130 m). The hit takes a little speed off, shakes the car and unsettles the steering for about 1.6 seconds: the wheel kicks and shimmies (more the faster you hit it, up to about 17 degrees) and your steering only half gets through at first, easing back to normal.
+With Car damage on, it dents the nose and knocks the engine (more the faster you hit it: half-wrecked and
+running hot at 110+ km/h); Backspace repairs. The code is `deer.gd`, and `--deertest [--speed=90]` drives into
+one.
+
+## Rewind
+In Freeplay, hold **X** (keyboard X, gamepad X / Square, or X on the left VR controller) to rewind
+(there is no rewind in a Graded race: the time has to be driven for real). The car goes back along
+where it's been, at twice the speed, for up to 10 seconds. Let go and you drive on from there. The lap timer keeps
+running while you rewind, so rewinding costs the time you spend on it. Your score is rewound, though, so drifts
+banked after that moment are taken back. Body damage isn't undone (Backspace repairs). You can't rewind past
+the end of a lap or km, or past a reset. `--rewindtest` checks it.
+
+**Saves:** points, skins, the equipped colour and your best grades are saved in `user://profile.cfg` (on Windows
 `%APPDATA%\Godot\app_userdata\Forest Drift`), next to `settings.cfg`. That folder is on each person's own
 computer and is never in the download or the updates, so everyone who plays starts fresh with their own save
 and updating keeps it. (v1.2-1.3 had named players; the last one played is moved back into the single save.)
@@ -246,10 +307,22 @@ You have gloved hands (`vr_hand.gd`); squeeze grip with a hand on the steering w
 it, then turn it like a real wheel (18:1 to the front wheels, less at speed; hand over hand works). Letting go hands the
 steering back to the thumbstick.
 
+**Gear lever and handbrake** (`cockpit_levers.gd`): both are moving parts in the centre console, in every car.
+Squeeze grip with your hand on the gear knob to take it. It's a sequential shifter: pull it back to shift up
+and push it forward to shift down. It springs back to the middle after each shift, and you get a solid click
+in the controller as it goes into gear. Squeeze grip on the handbrake handle and pull it up. How far it's up is
+how hard the handbrake pulls, and it ratchets (small ticks) on the way up. Let go of grip and it drops back down.
+On the desktop the same levers move by themselves: the handbrake rises while it's held, and the gear lever kicks
+on each shift. `--vrsim --levertest [--grabshot=png]` checks both.
+
+**Vibration:** crashes thump both controllers, harder for bigger hits. Big landings thump too. Sliding the rear
+(drifting, wheelspin) and driving on the grass give a steady rumble that grows with the slide. Grabbing the wheel
+or a lever gives a light tap. Tune it in `_vr_haptics_tick` in `main.gd`.
+
 **Cars:** Inventory > Cars picks what you drive: the original procedural 350Z, or the CC96 by IceMaan
 (CC0, `game/models/cars/cc96/`, FBX loaded at runtime) as the CC96 Sport (body kit 2, rims 2, wing). `car_model_ext.gd` builds a downloaded car and
 gives it the same wheels, steering wheel, VR hands, lights, brake lights, skins, dents and dash readout as
-the 350Z; all cars share the same physics. To add another car, add an entry to `CARS` in `profile.gd`.
+the 350Z; all cars share the same physics. The Poly Cache cars are built in code by `car_model_proc.gd`; all seven are hand-shaped further in their own `car_model_<id>.gd`. To add another car, add an entry to `CARS` in `profile.gd`.
 The VR hands are the CC0 glove model and animations from Godot XR Tools (`game/models/hands/`).
 
 **Mirrors:** both door mirrors and the rear-view mirror really work: each one renders what's behind
@@ -265,9 +338,12 @@ events. Dev aid: `--vrsim` runs the VR menu on the desktop and `--vrclick=Caches
 | Left thumbstick | Steer |
 | Grip with a hand on the steering wheel rim | Grab the wheel and steer with your hands (one or both) |
 | A | Handbrake |
+| Grip on the gear knob, pull back / push forward | Shift up / down |
+| Grip on the handbrake handle, pull up | Handbrake (as hard as you pull) |
 | B | Reset car onto the road |
-| X (left) | Restart from the start line |
-| Y / stick click | Recenter view |
+| Hold X (left) | Rewind (Freeplay only) |
+| Left stick click | Restart from the start line |
+| Y / right stick click | Recenter view |
 | Menu button (left) | Back to the menu |
 | Trigger (on the menu) | Click where the laser points |
 | Thumbstick up/down (on the menu) | Scroll |
@@ -280,10 +356,11 @@ events. Dev aid: `--vrsim` runs the VR menu on the desktop and `--vrclick=Caches
 | W / Up | RT | Throttle |
 | S / Down | LT | Brake (hold when stopped = reverse) |
 | A D / Left Right | Left stick | Steer |
-| Space | A | Handbrake |
+| Space | A | Handbrake; in a Graded race, starts the countdown on the line and skips the results |
 | C | B | Camera: chase / hood / cockpit |
-| R | Y | Reset onto the road |
-| Backspace | Back/View | Restart from the start line (resets lap time and lap count, keeps best lap) |
+| R | Y | Reset onto the road, about 10 m back from where you are (at the start you stay on the start spot) |
+| Backspace | Back/View | Restart from the start line (in a race: back on the line for a new start; keeps best lap) |
+| Hold X | X | Rewind (Freeplay only, up to 10 seconds) |
 | Q / E | LB / RB | Manual shift (M returns to auto) |
 | H | | Headlights |
 | Right-mouse drag | | Orbit the chase camera |
@@ -310,7 +387,14 @@ game/
     mountains.gd       horizon mountain ring with weather haze
     env_controller.gd  time of day, weather, rain / snow particles
     car_model.gd       the 350Z: lofted body, wheel arches, glasshouse, lights, wheels, interior
-    car.gd             drift physics (tyre model, RWD drivetrain, sprung body, assists), scoring, smoke, skids
+    car.gd             drift physics (tyre model, RWD drivetrain, sprung body, assists), scoring, grades, rewind, smoke, skids
+    cockpit_levers.gd  gear lever + handbrake as moving parts (VR hands can grab them)
+    race.gd            Graded mode: the 3-lap race (waiting on the line, 3-2-1 countdown, ghost gaps, results)
+    ghost.gd           Graded mode: records races, saves and replays the best one as a ghost car
+    deer.gd            Endless Road: deer that cross the road and fly when you hit them
+    car_model_proc.gd  the 8 Poly Cache cars, built in code from a short spec each
+    car_model_<id>.gd  each Poly Cache car's own hand-shaping on top of that (bane, fenrir, kestrel, mark1, pique, razorback, stiletto)
+    car_icon.gd        side-view picture of a Poly Cache car (cache cards, Inventory)
     camera_rig.gd      chase / hood / cockpit cameras
     hud.gd             speed, gear, tach, drift combo, laps, minimap, menus
     engine_audio.gd    synthesised V6 + tyre squeal

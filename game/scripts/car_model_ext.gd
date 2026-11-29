@@ -71,6 +71,8 @@ func build() -> void:
 	var col: Node3D = steering_wheel.get_parent()
 	col.position = Vector3(driver_eye.x, 0.66, driver_eye.z - 0.42)
 	col.rotation = Vector3(-0.3, 0, 0)
+	# gear lever and handbrake on top of the centre console
+	_build_levers(Vector3(0, 0.45, -0.12), 0.14, Vector3(0.07, 0.45, -0.02), 0.22)
 	dash_label = Label3D.new()
 	dash_label.font_size = 48
 	dash_label.pixel_size = 0.0007
